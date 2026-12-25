@@ -1,5 +1,8 @@
 # Staggered Lagrange-Projection (SLP) Euler Solver
 
+[![C++17 & Python CI](https://github.com)](https://github.com)
+
+
 Solveur haute performance **C++17 / OpenMP** avec interface **Python (`pybind11`)** pour les équations d'Euler compressibles en formulation **Lagrange-Projection décalée (Staggered Lagrange-Projection / MAC & Crouzeix-Raviart)**, incluant les schémas **Explicite All-Mach** et **IMEX (Implicite-Explicite)**.
 
 ## Fonctionnalités principales
