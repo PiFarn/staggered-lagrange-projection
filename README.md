@@ -92,3 +92,7 @@ e = eos.internal_energy(rho, p)
 
 rho, e, ux, uy, n_steps = solver.run(rho, e, ux, uy, t_end=0.25)
 ```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
