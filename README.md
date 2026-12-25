@@ -51,6 +51,14 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ---
 
+### 6. Additional Classic CFD Benchmarks (1D Blast Waves, 2D Double Mach Reflection & 3D KHI)
+
+| 1D Woodward-Colella Blast Waves | 2D Double Mach Reflection (Mach 10) | 3D Kelvin-Helmholtz Rolls (64³) |
+| :---: | :---: | :---: |
+| ![1D Woodward-Colella](results/woodward_colella_1d.png) | ![2D Double Mach Reflection](results/double_mach_reflection_2d.png) | ![3D Kelvin-Helmholtz](results/khi_3d_64x64x64.png) |
+
+---
+
 ## Installation & Testing
 
 ```bash
