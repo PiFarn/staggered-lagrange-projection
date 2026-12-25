@@ -59,6 +59,14 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ---
 
+### 7. Mesh Convergence, 3D VTK Animation & 2D Supersonic Jet Propulsion
+
+| Mesh Convergence ($L^1$ Error) | 3D Sedov Blast Animation (VTK) | 2D Supersonic Jet Propulsion (GIF) |
+| :---: | :---: | :---: |
+| ![Mesh Convergence](results/mesh_convergence.png) | ![3D Sedov VTK GIF](results/anim_sedov_3d_vtk.gif) | ![2D Jet Propulsion](results/anim_jet_2d.gif) |
+
+---
+
 ## Installation & Testing
 
 ```bash
