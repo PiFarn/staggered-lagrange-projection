@@ -41,7 +41,7 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 | 2D Cylindrical Blast (7,200 triangles) | 3D Spherical Blast (63,888 distorted tetrahedra) |
 | :---: | :---: |
-| ![2D CR Cylindrical Blast](results/2d/blast_cr_2d.png) | ![3D CR Tetrahedral Blast](results/3d/sedov_cr_3d_volumetric.png) |
+| ![2D CR Cylindrical Blast](results/2d/sedov_cr2d_7200tri.png) | ![3D CR Tetrahedral Blast](results/3d/sedov_cr_3d_volumetric.png) |
 
 ### 5. 2D Fluid Dynamics Animations (Cartesian & Unstructured)
 
