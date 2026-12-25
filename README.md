@@ -24,30 +24,30 @@ High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interf
 ### 1. Low-Mach IMEX vs Explicit Solver (\(M = 10^{-3}\))
 Stationary 2D Gresho vortex at \(M = 10^{-3}\): the IMEX solver achieves a **132.5× speedup** (87 material steps vs 142,325 acoustic steps) with identical kinetic energy preservation (\(E_k / E_{k0} = 0.814\)):
 
-![Low-Mach IMEX Gresho Benchmark](results/benchmark_imex_gresho_M1e-03.png)
+![Low-Mach IMEX Gresho Benchmark](results/imex_convergence/benchmark_imex_gresho_M1e-03.png)
 
 ### 2. Non-Uniform Stretched Meshes (1D Sod Shock Tube)
 Local mesh clustering around the contact discontinuity and shock front at equal cell count (\(n_x = 150\)):
 
-![Sod Uniform vs Stretched](results/sod_uniform_vs_stretched.png)
+![Sod Uniform vs Stretched](results/1d/sod_uniform_vs_stretched.png)
 
 ### 3. 3D Cartesian Simulations (Spherical Sedov Blast & Taylor-Green Vortex)
 
 | 3D Spherical Sedov Blast (\(64^3\)) | 3D Shock Propagation (GIF) | 3D Taylor-Green Vortex (\(64^3\)) |
 | :---: | :---: | :---: |
-| ![3D Sedov Volumetric](results/sedov_3d_volumetric_64x64x64.png) | ![3D Sedov Animation](results/anim_sedov_3d_64x64x64.gif) | ![3D Taylor-Green Vortex](results/tgv_3d_volumetric_64x64x64.png) |
+| ![3D Sedov Volumetric](results/3d/sedov_3d_volumetric_64x64x64.png) | ![3D Sedov Animation](results/3d/anim_sedov_3d_64x64x64.gif) | ![3D Taylor-Green Vortex](results/3d/tgv_3d_volumetric_64x64x64.png) |
 
 ### 4. Unstructured 2D Triangular & 3D Tetrahedral Crouzeix-Raviart Meshes
 
 | 2D Cylindrical Blast (7,200 triangles) | 3D Spherical Blast (63,888 distorted tetrahedra) |
 | :---: | :---: |
-| ![2D CR Cylindrical Blast](results/blast_cr_2d.png) | ![3D CR Tetrahedral Blast](results/sedov_cr_3d_volumetric.png) |
+| ![2D CR Cylindrical Blast](results/2d/blast_cr_2d.png) | ![3D CR Tetrahedral Blast](results/3d/sedov_cr_3d_volumetric.png) |
 
 ### 5. 2D Fluid Dynamics Animations (Cartesian & Unstructured)
 
 | Kelvin-Helmholtz Instability (\(180\times 180\)) | Gresho Vortex (\(100\times 100\)) | Unstructured CR Shock-Bubble (\(80\times 80\)) |
 | :---: | :---: | :---: |
-| ![2D Kelvin-Helmholtz](results/animated_2d/anim_khi_180x180.gif) | ![2D Gresho Vortex](results/animated_2d/anim_gresho_100x100.gif) | ![2D CR Shock-Bubble](results/animated_2d/anim_shock_bubble_cr_80x80.gif) |
+| ![2D Kelvin-Helmholtz](results/2d/anim_khi_180x180.gif) | ![2D Gresho Vortex](results/2d/anim_gresho_100x100.gif) | ![2D CR Shock-Bubble](results/2d/anim_shock_bubble_cr_80x80.gif) |
 
 ---
 
@@ -55,7 +55,7 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 | 1D Woodward-Colella Blast Waves | 2D Double Mach Reflection (Mach 10) | 3D Kelvin-Helmholtz Rolls (64³) |
 | :---: | :---: | :---: |
-| ![1D Woodward-Colella](results/woodward_colella_1d.png) | ![2D Double Mach Reflection](results/double_mach_reflection_2d.png) | ![3D Kelvin-Helmholtz](results/khi_3d_64x64x64.png) |
+| ![1D Woodward-Colella](results/1d/woodward_colella_1d.png) | ![2D Double Mach Reflection](results/2d/double_mach_reflection_2d.png) | ![3D Kelvin-Helmholtz](results/3d/khi_3d_64x64x64.png) |
 
 ---
 
@@ -63,7 +63,7 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 | Mesh Convergence ($L^1$ Error) | 3D Sedov Blast Animation (VTK) | 2D Supersonic Jet Propulsion (GIF) |
 | :---: | :---: | :---: |
-| ![Mesh Convergence](results/mesh_convergence.png) | ![3D Sedov VTK GIF](results/anim_sedov_3d_vtk.gif) | ![2D Jet Propulsion](results/anim_jet_2d.gif) |
+| ![Mesh Convergence](results/imex_convergence/mesh_convergence.png) | ![3D Sedov VTK GIF](results/3d/anim_sedov_3d_vtk.gif) | ![2D Jet Propulsion](results/2d/anim_jet_2d.gif) |
 
 ---
 
