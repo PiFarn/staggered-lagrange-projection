@@ -1,6 +1,6 @@
 # Staggered Lagrange-Projection (SLP) Euler Solver
 
-[![C++17 & Python CI](https://github.com)](https://github.com)
+[![C++17 & Python CI](https://github.com/actions/workflows/ci.yml/badge.svg)](https://github.com/actions/workflows/ci.yml/badge.svg)
 
 High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interface for the compressible Euler equations using a **Staggered Lagrange-Projection (MAC & Crouzeix-Raviart)** discretization, featuring both **Explicit All-Mach** and **IMEX (Implicit-Explicit)** time-stepping schemes.
 
@@ -33,7 +33,7 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ### 3. 3D Cartesian Simulations (Spherical Sedov Blast & Taylor-Green Vortex)
 
-| 3D Spherical Sedov Blast (64³) | 3D Shock Propagation (GIF) | 3D Taylor-Green Vortex (64³) |
+| 3D Spherical Sedov Blast | 3D Shock Propagation | 3D Taylor-Green Vortex |
 | :---: | :---: | :---: |
 | ![3D Sedov Volumetric](results/3d/sedov_3d_volumetric_64x64x64.png) | ![3D Sedov Animation](results/3d/anim_sedov_3d_64x64x64.gif) | ![3D Taylor-Green Vortex](results/3d/tgv_3d_volumetric_64x64x64.png) |
 
@@ -53,7 +53,7 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ### 6. Additional Classic CFD Benchmarks (1D Blast Waves, 2D Double Mach Reflection & 3D KHI)
 
-| 1D Woodward-Colella Blast Waves | 2D Double Mach Reflection (Mach 10) | 3D Kelvin-Helmholtz Rolls (64³) |
+| 1D Woodward-Colella Blast Waves | 2D Double Mach Reflection (Mach 10) | 3D Kelvin-Helmholtz Rolls |
 | :---: | :---: | :---: |
 | ![1D Woodward-Colella](results/1d/woodward_colella_1d.png) | ![2D Double Mach Reflection](results/2d/double_mach_reflection_2d.png) | ![3D Kelvin-Helmholtz](results/3d/khi_3d_64x64x64.png) |
 
