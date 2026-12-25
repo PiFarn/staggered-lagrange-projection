@@ -1,0 +1,22 @@
+[build-system]
+requires = ["scikit-build-core>=0.8", "pybind11>=2.11"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "slp_solver"
+version = "0.1.0"
+description = "Staggered Lagrange-Projection scheme for compressible Euler equations (C++17 core + pybind11)"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24.0",
+    "matplotlib>=3.7.0",
+    "scipy>=1.10.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0.0"]
+
+[tool.scikit-build]
+wheel.packages = ["python/slp_solver"]
+cmake.build-type = "Release"

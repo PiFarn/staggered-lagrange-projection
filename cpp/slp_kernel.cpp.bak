@@ -1,0 +1,1066 @@
+#include "slp_kernel.hpp"
+#include <algorithm>
+#include <cmath>
+#include <vector>
+#include <stdexcept>
+
+namespace slp {
+
+double compute_max_wavespeed(
+    const double* __restrict__ rho,
+    const double* __restrict__ e,
+    const double* __restrict__ u,
+    std::size_t nx,
+    double gamma
+) {
+    double max_speed = 0.0;
+    const double gm1 = gamma - 1.0;
+
+    for (std::size_t i = 0; i < nx; ++i) {
+        const double r = std::max(rho[i], 1e-14);
+        const double p = std::max(gm1 * r * e[i], 1e-14);
+        const double c = std::sqrt(gamma * p / r);
+        const double u_c = 0.5 * (u[i] + u[i + 1]);
+        const double speed = std::abs(u_c) + c;
+        if (speed > max_speed) {
+            max_speed = speed;
+        }
+    }
+    return max_speed;
+}
+
+void step_euler_1d(
+    double* __restrict__ rho,
+    double* __restrict__ e,
+    double* __restrict__ u,
+    double* __restrict__ work,
+    std::size_t nx,
+    double dx,
+    double dt,
+    double gamma,
+    bool periodic
+) {
+    (void)work;
+    const double gm1 = gamma - 1.0;
+    const double dtsv = dt / dx; // dt / vol in 1D
+
+    // Save old states
+    std::vector<double> rho_old(rho, rho + nx);
+    std::vector<double> eint_old(e, e + nx);
+    std::vector<double> vel_old(u, u + nx + 1);
+
+    std::vector<double> Pi(nx);
+    std::vector<double> vson(nx);
+    std::vector<double> asq(nx);
+    std::vector<double> etot_old(nx);
+
+    for (std::size_t i = 0; i < nx; ++i) {
+        const double r = std::max(rho_old[i], 1e-14);
+        const double p = std::max(gm1 * r * eint_old[i], 1e-14);
+        const double c = std::sqrt(gamma * p / r);
+        Pi[i]   = p;
+        vson[i] = c;
+        asq[i]  = r * r * c * c;
+
+        const double ecin_i = 0.25 * (vel_old[i] * vel_old[i] + vel_old[i + 1] * vel_old[i + 1]);
+        etot_old[i] = eint_old[i] + ecin_i;
+    }
+
+    // Face-centered density rhof_old and acoustic impedance af = rhof_old * vson_f
+    std::vector<double> rhof_old(nx + 1);
+    std::vector<double> af(nx + 1);
+    std::vector<double> Df(nx + 1);
+
+    for (std::size_t i = 1; i < nx; ++i) {
+        rhof_old[i] = 0.5 * (rho_old[i - 1] + rho_old[i]);
+        const double c_f = 0.5 * (vson[i - 1] + vson[i]);
+        af[i] = rhof_old[i] * c_f;
+        Df[i] = 1.0 / af[i];
+    }
+    if (periodic) {
+        rhof_old[0]  = 0.5 * (rho_old[nx - 1] + rho_old[0]);
+        const double c_f0 = 0.5 * (vson[nx - 1] + vson[0]);
+        af[0]        = rhof_old[0] * c_f0;
+        Df[0]        = 1.0 / af[0];
+        rhof_old[nx] = rhof_old[0];
+        af[nx]       = af[0];
+        Df[nx]       = Df[0];
+    } else {
+        rhof_old[0]  = rho_old[0];
+        af[0]        = rho_old[0] * vson[0];
+        Df[0]        = 1.0 / af[0];
+        rhof_old[nx] = rho_old[nx - 1];
+        af[nx]       = rho_old[nx - 1] * vson[nx - 1];
+        Df[nx]       = 1.0 / af[nx];
+    }
+
+    // =========================================================================
+    // 1. Evaluate vel_sharp (LPS_Explicit_E_NEW::eval_vel_sharp)
+    // =========================================================================
+    std::vector<double> vel_sharp(nx + 1);
+    for (std::size_t i = 1; i < nx; ++i) {
+        vel_sharp[i] = vel_old[i] - 0.5 * Df[i] * (Pi[i] - Pi[i - 1]);
+    }
+    if (periodic) {
+        vel_sharp[0]  = vel_old[0] - 0.5 * Df[0] * (Pi[0] - Pi[nx - 1]);
+        vel_sharp[nx] = vel_sharp[0];
+    } else {
+        vel_sharp[0]  = vel_old[0];
+        vel_sharp[nx] = vel_old[nx];
+    }
+
+    std::vector<double> Divu(nx);
+    for (std::size_t i = 0; i < nx; ++i) {
+        Divu[i] = vel_sharp[i + 1] - vel_sharp[i];
+    }
+
+    // =========================================================================
+    // 2. ACOUSTIC STEP (LPS_Explicit_E_NEW::do_acoustic_step)
+    // =========================================================================
+    std::vector<double> Pi_tild(nx);
+    std::vector<double> Jr(nx);
+    std::vector<double> rho_tild(nx);
+
+    for (std::size_t i = 0; i < nx; ++i) {
+        Pi_tild[i]  = Pi[i] - asq[i] * Divu[i] * dtsv / rho_old[i];
+        Jr[i]       = 1.0 + dtsv * Divu[i];
+        rho_tild[i] = rho_old[i] / Jr[i];
+    }
+
+    std::vector<double> vel_tild(nx + 1);
+    for (std::size_t i = 1; i < nx; ++i) {
+        const double grad_p = Pi_tild[i] - Pi_tild[i - 1];
+        vel_tild[i] = vel_old[i] - grad_p * dtsv / rhof_old[i];
+    }
+    if (periodic) {
+        const double grad_p0 = Pi_tild[0] - Pi_tild[nx - 1];
+        vel_tild[0]  = vel_old[0] - grad_p0 * dtsv / rhof_old[0];
+        vel_tild[nx] = vel_tild[0];
+    } else {
+        vel_tild[0]  = vel_old[0];
+        vel_tild[nx] = vel_old[nx];
+    }
+
+    std::vector<double> Jv(nx + 1);
+    std::vector<double> rhof_tild(nx + 1);
+    for (std::size_t i = 1; i < nx; ++i) {
+        const double div_uf = 0.5 * (Divu[i - 1] + Divu[i]);
+        Jv[i]        = 1.0 + dtsv * div_uf;
+        rhof_tild[i] = rhof_old[i] / Jv[i];
+    }
+    if (periodic) {
+        const double div_uf0 = 0.5 * (Divu[nx - 1] + Divu[0]);
+        Jv[0]         = 1.0 + dtsv * div_uf0;
+        rhof_tild[0]  = rhof_old[0] / Jv[0];
+        Jv[nx]        = Jv[0];
+        rhof_tild[nx] = rhof_tild[0];
+    } else {
+        Jv[0]         = 1.0 + dtsv * Divu[0];
+        rhof_tild[0]  = rhof_old[0] / Jv[0];
+        Jv[nx]        = 1.0 + dtsv * Divu[nx - 1];
+        rhof_tild[nx] = rhof_old[nx] / Jv[nx];
+    }
+
+    // =========================================================================
+    // 3. ENTROPY / TOTAL ENERGY SWITCH (eval_energy_source_term & is_entropic_solver)
+    // =========================================================================
+    bool entropic_solver = true;
+    const double eps_entropy = 1e-8;
+
+    for (std::size_t i = 0; i < nx; ++i) {
+        const double term1 = 0.5 * asq[i] * Divu[i] * Divu[i] * dtsv / rho_old[i];
+        double term2 = 0.0;
+        double term3 = 0.0;
+
+        // Left face f = i
+        {
+            const std::size_t il = (i == 0) ? (periodic ? nx - 1 : 0) : (i - 1);
+            const std::size_t ir = i;
+            const double theta = rho_old[i] / rhof_old[i];
+            const double dpi = Pi[ir] - Pi[il];
+            const double dpi_tild = Pi_tild[ir] - Pi_tild[il];
+
+            term2 += 0.25 * theta * Df[i] * dpi * dpi_tild;
+            term3 -= 0.25 * theta * (dtsv / rhof_old[i]) * dpi_tild * dpi_tild;
+        }
+
+        // Right face f = i + 1
+        {
+            const std::size_t il = i;
+            const std::size_t ir = (i == nx - 1) ? (periodic ? 0 : nx - 1) : (i + 1);
+            const double theta = rho_old[i] / rhof_old[i + 1];
+            const double dpi = Pi[ir] - Pi[il];
+            const double dpi_tild = Pi_tild[ir] - Pi_tild[il];
+
+            term2 += 0.25 * theta * Df[i + 1] * dpi * dpi_tild;
+            term3 -= 0.25 * theta * (dtsv / rhof_old[i + 1]) * dpi_tild * dpi_tild;
+        }
+
+        const double src_e = term1 + term2 + term3;
+        if (src_e < -eps_entropy) {
+            entropic_solver = false;
+            break;
+        }
+    }
+
+    // =========================================================================
+    // 4. MASS & MOMENTUM TRANSPORT (LPS_Explicit_E_NEW::do_transport_step)
+    // =========================================================================
+    std::vector<double> Fmass(nx + 1);
+    for (std::size_t i = 1; i < nx; ++i) {
+        const double us = vel_sharp[i];
+        Fmass[i] = (us > 0.0 ? rho_tild[i - 1] : rho_tild[i]) * us;
+    }
+    if (periodic) {
+        const double us0 = vel_sharp[0];
+        Fmass[0]  = (us0 > 0.0 ? rho_tild[nx - 1] : rho_tild[0]) * us0;
+        Fmass[nx] = Fmass[0];
+    } else {
+        Fmass[0]  = rho_tild[0] * vel_sharp[0];
+        Fmass[nx] = rho_tild[nx - 1] * vel_sharp[nx];
+    }
+
+    for (std::size_t i = 0; i < nx; ++i) {
+        const double bal_mass = -(Fmass[i + 1] - Fmass[i]);
+        rho[i] = rho_tild[i] * Jr[i] + bal_mass * dtsv;
+    }
+
+    std::vector<double> rhof(nx + 1);
+    for (std::size_t i = 1; i < nx; ++i) {
+        rhof[i] = 0.5 * (rho[i - 1] + rho[i]);
+    }
+    if (periodic) {
+        rhof[0]  = 0.5 * (rho[nx - 1] + rho[0]);
+        rhof[nx] = rhof[0];
+    } else {
+        rhof[0]  = rho[0];
+        rhof[nx] = rho[nx - 1];
+    }
+
+    std::vector<double> FDmass_cell(nx);
+    std::vector<double> DualVel_cell(nx);
+    for (std::size_t i = 0; i < nx; ++i) {
+        const double fd = 0.5 * (Fmass[i] + Fmass[i + 1]);
+        FDmass_cell[i]  = fd;
+        DualVel_cell[i] = (fd >= 0.0) ? vel_tild[i] : vel_tild[i + 1];
+    }
+
+    for (std::size_t i = 1; i < nx; ++i) {
+        const double bal_vel = -(FDmass_cell[i] * DualVel_cell[i] - FDmass_cell[i - 1] * DualVel_cell[i - 1]);
+        u[i] = (rhof_tild[i] * vel_tild[i] * Jv[i] + bal_vel * dtsv) / rhof[i];
+    }
+    if (periodic) {
+        const double bal_vel0 = -(FDmass_cell[0] * DualVel_cell[0] - FDmass_cell[nx - 1] * DualVel_cell[nx - 1]);
+        u[0]  = (rhof_tild[0] * vel_tild[0] * Jv[0] + bal_vel0 * dtsv) / rhof[0];
+        u[nx] = u[0];
+    } else {
+        u[0]  = vel_tild[0];
+        u[nx] = vel_tild[nx];
+    }
+
+    // =========================================================================
+    // 5. ENERGY UPDATE (Entropic branch vs Conservative Total Energy branch)
+    // =========================================================================
+    if (entropic_solver) {
+        // Smooth / rarefaction regime: direct internal energy update (avoids vacuum overheating)
+        std::vector<double> rhoe_int_tild(nx);
+        for (std::size_t i = 0; i < nx; ++i) {
+            const double eint_tild = eint_old[i] - (Pi_tild[i] * Divu[i] * dtsv) / rho_old[i];
+            rhoe_int_tild[i] = rho_tild[i] * std::max(eint_tild, 1e-14);
+        }
+
+        std::vector<double> Feint(nx + 1);
+        for (std::size_t i = 1; i < nx; ++i) {
+            const double us = vel_sharp[i];
+            Feint[i] = (us > 0.0 ? rhoe_int_tild[i - 1] : rhoe_int_tild[i]) * us;
+        }
+        if (periodic) {
+            const double us0 = vel_sharp[0];
+            Feint[0]  = (us0 > 0.0 ? rhoe_int_tild[nx - 1] : rhoe_int_tild[0]) * us0;
+            Feint[nx] = Feint[0];
+        } else {
+            Feint[0]  = rhoe_int_tild[0] * vel_sharp[0];
+            Feint[nx] = rhoe_int_tild[nx - 1] * vel_sharp[nx];
+        }
+
+        for (std::size_t i = 0; i < nx; ++i) {
+            const double bal_eint = -(Feint[i + 1] - Feint[i]);
+            const double eint_new = (rhoe_int_tild[i] * Jr[i] + bal_eint * dtsv) / rho[i];
+            e[i] = std::max(eint_new, 1e-14);
+        }
+    } else {
+        // Shock regime: conservative total energy update (Rankine-Hugoniot exact)
+        std::vector<double> Pif(nx + 1);
+        for (std::size_t i = 1; i < nx; ++i) {
+            const double phif = 1.0 / (1.0 + rho_old[i - 1] / rho_old[i]);
+            Pif[i] = phif * Pi_tild[i - 1] + (1.0 - phif) * Pi_tild[i];
+        }
+        if (periodic) {
+            const double phif0 = 1.0 / (1.0 + rho_old[nx - 1] / rho_old[0]);
+            Pif[0]  = phif0 * Pi_tild[nx - 1] + (1.0 - phif0) * Pi_tild[0];
+            Pif[nx] = Pif[0];
+        } else {
+            Pif[0]  = Pi_tild[0];
+            Pif[nx] = Pi_tild[nx - 1];
+        }
+
+        std::vector<double> rhoe_tild(nx);
+        for (std::size_t i = 0; i < nx; ++i) {
+            const double div_pi_u = Pif[i + 1] * vel_sharp[i + 1] - Pif[i] * vel_sharp[i];
+            const double etot_tild = (rho_old[i] * etot_old[i] - div_pi_u * dtsv) / rho_old[i];
+            rhoe_tild[i] = rho_tild[i] * etot_tild;
+        }
+
+        std::vector<double> Fenergy(nx + 1);
+        for (std::size_t i = 1; i < nx; ++i) {
+            const double us = vel_sharp[i];
+            Fenergy[i] = (us > 0.0 ? rhoe_tild[i - 1] : rhoe_tild[i]) * us;
+        }
+        if (periodic) {
+            const double us0 = vel_sharp[0];
+            Fenergy[0]  = (us0 > 0.0 ? rhoe_tild[nx - 1] : rhoe_tild[0]) * us0;
+            Fenergy[nx] = Fenergy[0];
+        } else {
+            Fenergy[0]  = rhoe_tild[0] * vel_sharp[0];
+            Fenergy[nx] = rhoe_tild[nx - 1] * vel_sharp[nx];
+        }
+
+        for (std::size_t i = 0; i < nx; ++i) {
+            const double bal_e = -(Fenergy[i + 1] - Fenergy[i]);
+            const double etot_new = (rhoe_tild[i] * Jr[i] + bal_e * dtsv) / rho[i];
+            const double ecin_new = 0.25 * (u[i] * u[i] + u[i + 1] * u[i + 1]);
+            e[i] = std::max(etot_new - ecin_new, 1e-14);
+        }
+    }
+}
+
+// =============================================================================
+// 2D CARTESIAN MAC IMPLEMENTATION (Zero-Allocation Workspace + OpenMP)
+// =============================================================================
+
+namespace {
+
+inline std::size_t idx_c(std::size_t j, std::size_t i, std::size_t nx) {
+    return j * nx + i;
+}
+
+inline std::size_t idx_fx(std::size_t j, std::size_t i, std::size_t nx) {
+    return j * (nx + 1) + i;
+}
+
+inline std::size_t idx_fy(std::size_t j, std::size_t i, std::size_t nx) {
+    return j * nx + i;
+}
+
+struct Workspace2D {
+    std::vector<double> rho_old, eint_old, ux_old, uy_old;
+    std::vector<double> Pi, vson, asq, Divu, Pi_tild, Jr, rho_tild, etot_old, rhoe_tild;
+    std::vector<double> rhof_x_old, Df_x, ux_sharp, ux_tild, Jv_x, rhof_x_tild, Fmass_x, Pif_x, Fe_x;
+    std::vector<double> rhof_y_old, Df_y, uy_sharp, uy_tild, Jv_y, rhof_y_tild, Fmass_y, Pif_y, Fe_y;
+
+    void resize(std::size_t ncells, std::size_t nfx, std::size_t nfy) {
+        if (rho_old.size() != ncells) {
+            rho_old.resize(ncells);
+            eint_old.resize(ncells);
+            Pi.resize(ncells);
+            vson.resize(ncells);
+            asq.resize(ncells);
+            Divu.resize(ncells);
+            Pi_tild.resize(ncells);
+            Jr.resize(ncells);
+            rho_tild.resize(ncells);
+            etot_old.resize(ncells);
+            rhoe_tild.resize(ncells);
+        }
+        if (ux_old.size() != nfx) {
+            ux_old.resize(nfx);
+            rhof_x_old.resize(nfx);
+            Df_x.resize(nfx);
+            ux_sharp.resize(nfx);
+            ux_tild.resize(nfx);
+            Jv_x.resize(nfx);
+            rhof_x_tild.resize(nfx);
+            Fmass_x.resize(nfx);
+            Pif_x.resize(nfx);
+            Fe_x.resize(nfx);
+        }
+        if (uy_old.size() != nfy) {
+            uy_old.resize(nfy);
+            rhof_y_old.resize(nfy);
+            Df_y.resize(nfy);
+            uy_sharp.resize(nfy);
+            uy_tild.resize(nfy);
+            Jv_y.resize(nfy);
+            rhof_y_tild.resize(nfy);
+            Fmass_y.resize(nfy);
+            Pif_y.resize(nfy);
+            Fe_y.resize(nfy);
+        }
+    }
+};
+
+Workspace2D& get_workspace_2d(std::size_t ncells, std::size_t nfx, std::size_t nfy) {
+    static Workspace2D ws;
+    ws.resize(ncells, nfx, nfy);
+    return ws;
+}
+
+void compute_vel_sharp_2d(
+    const double* __restrict__ rho,
+    const double* __restrict__ e,
+    const double* __restrict__ ux,
+    const double* __restrict__ uy,
+    std::size_t nx,
+    std::size_t ny,
+    double gamma,
+    bool periodic,
+    Workspace2D& ws
+) {
+    const double gm1 = gamma - 1.0;
+    const std::size_t ncells = nx * ny;
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t c = 0; c < ncells; ++c) {
+        const double r = std::max(rho[c], 1e-6);
+        const double p = std::max(gm1 * r * e[c], 1e-14);
+        ws.Pi[c]   = p;
+        ws.vson[c] = std::sqrt(gamma * p / r);
+    }
+
+    // X-faces
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 1; i < nx; ++i) {
+            const std::size_t cL = idx_c(j, i - 1, nx);
+            const std::size_t cR = idx_c(j, i, nx);
+            const std::size_t f  = idx_fx(j, i, nx);
+
+            ws.rhof_x_old[f] = 0.5 * (rho[cL] + rho[cR]);
+            const double cf  = 0.5 * (ws.vson[cL] + ws.vson[cR]);
+            ws.Df_x[f]       = 1.0 / (ws.rhof_x_old[f] * cf);
+            ws.ux_sharp[f]   = ux[f] - 0.5 * ws.Df_x[f] * (ws.Pi[cR] - ws.Pi[cL]);
+        }
+
+        const std::size_t f0  = idx_fx(j, 0, nx);
+        const std::size_t fnx = idx_fx(j, nx, nx);
+        const std::size_t c0  = idx_c(j, 0, nx);
+        const std::size_t cL  = idx_c(j, nx - 1, nx);
+
+        if (periodic) {
+            ws.rhof_x_old[f0] = 0.5 * (rho[cL] + rho[c0]);
+            const double cf0  = 0.5 * (ws.vson[cL] + ws.vson[c0]);
+            ws.Df_x[f0]       = 1.0 / (ws.rhof_x_old[f0] * cf0);
+            ws.ux_sharp[f0]   = ux[f0] - 0.5 * ws.Df_x[f0] * (ws.Pi[c0] - ws.Pi[cL]);
+
+            ws.rhof_x_old[fnx] = ws.rhof_x_old[f0];
+            ws.Df_x[fnx]       = ws.Df_x[f0];
+            ws.ux_sharp[fnx]   = ws.ux_sharp[f0];
+        } else {
+            ws.rhof_x_old[f0]  = rho[c0];
+            ws.Df_x[f0]        = 1.0 / (rho[c0] * ws.vson[c0]);
+            ws.ux_sharp[f0]    = ux[f0];
+
+            ws.rhof_x_old[fnx] = rho[cL];
+            ws.Df_x[fnx]       = 1.0 / (rho[cL] * ws.vson[cL]);
+            ws.ux_sharp[fnx]   = ux[fnx];
+        }
+    }
+
+    // Y-faces
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 1; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t cB = idx_c(j - 1, i, nx);
+            const std::size_t cT = idx_c(j, i, nx);
+            const std::size_t f  = idx_fy(j, i, nx);
+
+            ws.rhof_y_old[f] = 0.5 * (rho[cB] + rho[cT]);
+            const double cf  = 0.5 * (ws.vson[cB] + ws.vson[cT]);
+            ws.Df_y[f]       = 1.0 / (ws.rhof_y_old[f] * cf);
+            ws.uy_sharp[f]   = uy[f] - 0.5 * ws.Df_y[f] * (ws.Pi[cT] - ws.Pi[cB]);
+        }
+    }
+    for (std::size_t i = 0; i < nx; ++i) {
+        const std::size_t f0  = idx_fy(0, i, nx);
+        const std::size_t fny = idx_fy(ny, i, nx);
+        const std::size_t c0  = idx_c(0, i, nx);
+        const std::size_t cT  = idx_c(ny - 1, i, nx);
+
+        if (periodic) {
+            ws.rhof_y_old[f0] = 0.5 * (rho[cT] + rho[c0]);
+            const double cf0  = 0.5 * (ws.vson[cT] + ws.vson[c0]);
+            ws.Df_y[f0]       = 1.0 / (ws.rhof_y_old[f0] * cf0);
+            ws.uy_sharp[f0]   = uy[f0] - 0.5 * ws.Df_y[f0] * (ws.Pi[c0] - ws.Pi[cT]);
+
+            ws.rhof_y_old[fny] = ws.rhof_y_old[f0];
+            ws.Df_y[fny]       = ws.Df_y[f0];
+            ws.uy_sharp[fny]   = ws.uy_sharp[f0];
+        } else {
+            ws.rhof_y_old[f0]  = rho[c0];
+            ws.Df_y[f0]        = 1.0 / (rho[c0] * ws.vson[c0]);
+            ws.uy_sharp[f0]    = uy[f0];
+
+            ws.rhof_y_old[fny] = rho[cT];
+            ws.Df_y[fny]       = 1.0 / (rho[cT] * ws.vson[cT]);
+            ws.uy_sharp[fny]   = uy[fny];
+        }
+    }
+}
+
+} // namespace
+
+double compute_dt_2d(
+    const double* __restrict__ rho,
+    const double* __restrict__ e,
+    const double* __restrict__ ux,
+    const double* __restrict__ uy,
+    std::size_t nx,
+    std::size_t ny,
+    double dx,
+    double dy,
+    double gamma,
+    double cfl,
+    bool periodic
+) {
+    (void)periodic;
+    const double gm1 = gamma - 1.0;
+    const double vol = dx * dy;
+    const std::size_t ncells = nx * ny;
+    double dt_min = 1.0;
+
+    #pragma omp parallel for reduction(min:dt_min) schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t c = idx_c(j, i, nx);
+            const double r = std::max(rho[c], 1e-6);
+            const double p = std::max(gm1 * r * e[c], 1e-14);
+            const double cs = std::sqrt(gamma * p / r);
+
+            const double uL = ux[idx_fx(j, i, nx)];
+            const double uR = ux[idx_fx(j, i + 1, nx)];
+            const double vB = uy[idx_fy(j, i, nx)];
+            const double vT = uy[idx_fy(j + 1, i, nx)];
+
+            const double max_vx = std::max(std::abs(uL) + cs, std::abs(uR) + cs);
+            const double max_vy = std::max(std::abs(vB) + cs, std::abs(vT) + cs);
+
+            const double sum_flux = dy * max_vx + dx * max_vy;
+            if (sum_flux > 0.0) {
+                dt_min = std::min(dt_min, vol / sum_flux);
+            }
+        }
+    }
+    return cfl * dt_min;
+}
+
+void step_euler_2d(
+    double* __restrict__ rho,
+    double* __restrict__ e,
+    double* __restrict__ ux,
+    double* __restrict__ uy,
+    std::size_t nx,
+    std::size_t ny,
+    double dx,
+    double dy,
+    double dt,
+    double gamma,
+    bool periodic
+) {
+    const std::size_t ncells = nx * ny;
+    const std::size_t nfx = ny * (nx + 1);
+    const std::size_t nfy = (ny + 1) * nx;
+    const double vol = dx * dy;
+    const double dtsv = dt / vol;
+
+    Workspace2D& ws = get_workspace_2d(ncells, nfx, nfy);
+    std::copy(rho, rho + ncells, ws.rho_old.begin());
+    std::copy(e, e + ncells, ws.eint_old.begin());
+    std::copy(ux, ux + nfx, ws.ux_old.begin());
+    std::copy(uy, uy + nfy, ws.uy_old.begin());
+
+    compute_vel_sharp_2d(
+        ws.rho_old.data(), ws.eint_old.data(), ws.ux_old.data(), ws.uy_old.data(),
+        nx, ny, gamma, periodic, ws
+    );
+
+    // 1. Acoustic step
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t c = idx_c(j, i, nx);
+            const double r = ws.rho_old[c];
+            const double cs = ws.vson[c];
+            ws.asq[c] = r * r * cs * cs;
+
+            const double uL = ws.ux_sharp[idx_fx(j, i, nx)];
+            const double uR = ws.ux_sharp[idx_fx(j, i + 1, nx)];
+            const double vB = ws.uy_sharp[idx_fy(j, i, nx)];
+            const double vT = ws.uy_sharp[idx_fy(j + 1, i, nx)];
+
+            ws.Divu[c]     = dy * (uR - uL) + dx * (vT - vB);
+            ws.Pi_tild[c]  = ws.Pi[c] - ws.asq[c] * ws.Divu[c] * dtsv / r;
+            ws.Jr[c]       = 1.0 + dtsv * ws.Divu[c];
+            ws.rho_tild[c] = r / ws.Jr[c];
+
+            const double uxL = ws.ux_old[idx_fx(j, i, nx)];
+            const double uxR = ws.ux_old[idx_fx(j, i + 1, nx)];
+            const double uyB = ws.uy_old[idx_fy(j, i, nx)];
+            const double uyT = ws.uy_old[idx_fy(j + 1, i, nx)];
+            const double ecin = 0.25 * (uxL * uxL + uxR * uxR + uyB * uyB + uyT * uyT);
+            ws.etot_old[c] = ws.eint_old[c] + ecin;
+        }
+    }
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 1; i < nx; ++i) {
+            const std::size_t cL = idx_c(j, i - 1, nx);
+            const std::size_t cR = idx_c(j, i, nx);
+            const std::size_t f  = idx_fx(j, i, nx);
+
+            const double grad_p = dy * (ws.Pi_tild[cR] - ws.Pi_tild[cL]);
+            ws.ux_tild[f]     = ws.ux_old[f] - grad_p * dtsv / ws.rhof_x_old[f];
+            const double div_f = 0.5 * (ws.Divu[cL] + ws.Divu[cR]);
+            ws.Jv_x[f]        = 1.0 + dtsv * div_f;
+            ws.rhof_x_tild[f] = ws.rhof_x_old[f] / ws.Jv_x[f];
+        }
+
+        const std::size_t f0  = idx_fx(j, 0, nx);
+        const std::size_t fnx = idx_fx(j, nx, nx);
+        const std::size_t c0  = idx_c(j, 0, nx);
+        const std::size_t cL  = idx_c(j, nx - 1, nx);
+
+        if (periodic) {
+            const double grad_p0 = dy * (ws.Pi_tild[c0] - ws.Pi_tild[cL]);
+            ws.ux_tild[f0]     = ws.ux_old[f0] - grad_p0 * dtsv / ws.rhof_x_old[f0];
+            const double div_f0 = 0.5 * (ws.Divu[cL] + ws.Divu[c0]);
+            ws.Jv_x[f0]        = 1.0 + dtsv * div_f0;
+            ws.rhof_x_tild[f0] = ws.rhof_x_old[f0] / ws.Jv_x[f0];
+
+            ws.ux_tild[fnx]     = ws.ux_tild[f0];
+            ws.Jv_x[fnx]        = ws.Jv_x[f0];
+            ws.rhof_x_tild[fnx] = ws.rhof_x_tild[f0];
+        } else {
+            ws.ux_tild[f0]      = ws.ux_old[f0];
+            ws.Jv_x[f0]         = 1.0 + dtsv * ws.Divu[c0];
+            ws.rhof_x_tild[f0]  = ws.rhof_x_old[f0] / ws.Jv_x[f0];
+
+            ws.ux_tild[fnx]     = ws.ux_old[fnx];
+            ws.Jv_x[fnx]        = 1.0 + dtsv * ws.Divu[cL];
+            ws.rhof_x_tild[fnx] = ws.rhof_x_old[fnx] / ws.Jv_x[fnx];
+        }
+    }
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 1; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t cB = idx_c(j - 1, i, nx);
+            const std::size_t cT = idx_c(j, i, nx);
+            const std::size_t f  = idx_fy(j, i, nx);
+
+            const double grad_p = dx * (ws.Pi_tild[cT] - ws.Pi_tild[cB]);
+            ws.uy_tild[f]     = ws.uy_old[f] - grad_p * dtsv / ws.rhof_y_old[f];
+            const double div_f = 0.5 * (ws.Divu[cB] + ws.Divu[cT]);
+            ws.Jv_y[f]        = 1.0 + dtsv * div_f;
+            ws.rhof_y_tild[f] = ws.rhof_y_old[f] / ws.Jv_y[f];
+        }
+    }
+    for (std::size_t i = 0; i < nx; ++i) {
+        const std::size_t f0  = idx_fy(0, i, nx);
+        const std::size_t fny = idx_fy(ny, i, nx);
+        const std::size_t c0  = idx_c(0, i, nx);
+        const std::size_t cT  = idx_c(ny - 1, i, nx);
+
+        if (periodic) {
+            const double grad_p0 = dx * (ws.Pi_tild[c0] - ws.Pi_tild[cT]);
+            ws.uy_tild[f0]     = ws.uy_old[f0] - grad_p0 * dtsv / ws.rhof_y_old[f0];
+            const double div_f0 = 0.5 * (ws.Divu[cT] + ws.Divu[c0]);
+            ws.Jv_y[f0]        = 1.0 + dtsv * div_f0;
+            ws.rhof_y_tild[f0] = ws.rhof_y_old[f0] / ws.Jv_y[f0];
+
+            ws.uy_tild[fny]     = ws.uy_tild[f0];
+            ws.Jv_y[fny]        = ws.Jv_y[f0];
+            ws.rhof_y_tild[fny] = ws.rhof_y_tild[f0];
+        } else {
+            ws.uy_tild[f0]      = ws.uy_old[f0];
+            ws.Jv_y[f0]         = 1.0 + dtsv * ws.Divu[c0];
+            ws.rhof_y_tild[f0]  = ws.rhof_y_old[f0] / ws.Jv_y[f0];
+
+            ws.uy_tild[fny]     = ws.uy_old[fny];
+            ws.Jv_y[fny]        = 1.0 + dtsv * ws.Divu[cT];
+            ws.rhof_y_tild[fny] = ws.rhof_y_old[fny] / ws.Jv_y[fny];
+        }
+    }
+
+    // 2. Entropy / Total Energy Switch
+    int shock_detected = 0;
+    const double eps_entropy = 1e-8;
+
+    #pragma omp parallel for reduction(|:shock_detected) schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        if (shock_detected) continue;
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t c = idx_c(j, i, nx);
+            const double term1 = 0.5 * ws.asq[c] * ws.Divu[c] * ws.Divu[c] * dtsv / ws.rho_old[c];
+            double term2 = 0.0;
+            double term3 = 0.0;
+
+            const std::size_t iL = (i == 0) ? (periodic ? nx - 1 : 0) : (i - 1);
+            const std::size_t iR = (i == nx - 1) ? (periodic ? 0 : nx - 1) : (i + 1);
+            const std::size_t jB = (j == 0) ? (periodic ? ny - 1 : 0) : (j - 1);
+            const std::size_t jT = (j == ny - 1) ? (periodic ? 0 : ny - 1) : (j + 1);
+
+            const std::size_t f_ids[4] = {
+                idx_fx(j, i, nx), idx_fx(j, i + 1, nx),
+                idx_fy(j, i, nx), idx_fy(j + 1, i, nx)
+            };
+            const double surfs[4] = {dy, dy, dx, dx};
+            const double rhofs[4] = {
+                ws.rhof_x_old[f_ids[0]], ws.rhof_x_old[f_ids[1]],
+                ws.rhof_y_old[f_ids[2]], ws.rhof_y_old[f_ids[3]]
+            };
+            const double dfs[4] = {
+                ws.Df_x[f_ids[0]], ws.Df_x[f_ids[1]],
+                ws.Df_y[f_ids[2]], ws.Df_y[f_ids[3]]
+            };
+            const double volfs[4] = {
+                (!periodic && i == 0) ? 0.5 * vol : vol,
+                (!periodic && i == nx - 1) ? 0.5 * vol : vol,
+                (!periodic && j == 0) ? 0.5 * vol : vol,
+                (!periodic && j == ny - 1) ? 0.5 * vol : vol
+            };
+            const std::size_t cLs[4] = {idx_c(j, iL, nx), c, idx_c(jB, i, nx), c};
+            const std::size_t cRs[4] = {c, idx_c(j, iR, nx), c, idx_c(jT, i, nx)};
+
+            for (int k = 0; k < 4; ++k) {
+                const double theta = (ws.rho_old[c] * vol) / (rhofs[k] * volfs[k]);
+                const double dpi = ws.Pi[cRs[k]] - ws.Pi[cLs[k]];
+                const double dpi_tild = ws.Pi_tild[cRs[k]] - ws.Pi_tild[cLs[k]];
+                const double lambdaf = volfs[k] / dt;
+
+                term2 += 0.25 * theta * dfs[k] * surfs[k] * dpi * dpi_tild;
+                term3 -= 0.25 * theta * (surfs[k] * surfs[k]) / (rhofs[k] * lambdaf)
+                         * dpi_tild * dpi_tild;
+            }
+
+            if (term1 + term2 + term3 < -eps_entropy) {
+                shock_detected = 1;
+            }
+
+        }
+    }
+    const bool entropic_solver = (shock_detected == 0);
+
+    // 3. Mass transport
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 1; i < nx; ++i) {
+            const std::size_t f = idx_fx(j, i, nx);
+            const double us = ws.ux_sharp[f];
+            const double r_up = (us > 0.0) ? ws.rho_tild[idx_c(j, i - 1, nx)]
+                                           : ws.rho_tild[idx_c(j, i, nx)];
+            ws.Fmass_x[f] = dy * us * r_up;
+        }
+        const std::size_t f0  = idx_fx(j, 0, nx);
+        const std::size_t fnx = idx_fx(j, nx, nx);
+        if (periodic) {
+            const double us0 = ws.ux_sharp[f0];
+            const double r_up = (us0 > 0.0) ? ws.rho_tild[idx_c(j, nx - 1, nx)]
+                                            : ws.rho_tild[idx_c(j, 0, nx)];
+            ws.Fmass_x[f0]  = dy * us0 * r_up;
+            ws.Fmass_x[fnx] = ws.Fmass_x[f0];
+        } else {
+            ws.Fmass_x[f0]  = dy * ws.ux_sharp[f0]  * ws.rho_tild[idx_c(j, 0, nx)];
+            ws.Fmass_x[fnx] = dy * ws.ux_sharp[fnx] * ws.rho_tild[idx_c(j, nx - 1, nx)];
+        }
+    }
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 1; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t f = idx_fy(j, i, nx);
+            const double vs = ws.uy_sharp[f];
+            const double r_up = (vs > 0.0) ? ws.rho_tild[idx_c(j - 1, i, nx)]
+                                           : ws.rho_tild[idx_c(j, i, nx)];
+            ws.Fmass_y[f] = dx * vs * r_up;
+        }
+    }
+    for (std::size_t i = 0; i < nx; ++i) {
+        const std::size_t f0  = idx_fy(0, i, nx);
+        const std::size_t fny = idx_fy(ny, i, nx);
+        if (periodic) {
+            const double vs0 = ws.uy_sharp[f0];
+            const double r_up = (vs0 > 0.0) ? ws.rho_tild[idx_c(ny - 1, i, nx)]
+                                            : ws.rho_tild[idx_c(0, i, nx)];
+            ws.Fmass_y[f0]  = dx * vs0 * r_up;
+            ws.Fmass_y[fny] = ws.Fmass_y[f0];
+        } else {
+            ws.Fmass_y[f0]  = dx * ws.uy_sharp[f0]  * ws.rho_tild[idx_c(0, i, nx)];
+            ws.Fmass_y[fny] = dx * ws.uy_sharp[fny] * ws.rho_tild[idx_c(ny - 1, i, nx)];
+        }
+    }
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t c = idx_c(j, i, nx);
+            const double bal_mass =
+                -(ws.Fmass_x[idx_fx(j, i + 1, nx)] - ws.Fmass_x[idx_fx(j, i, nx)])
+                -(ws.Fmass_y[idx_fy(j + 1, i, nx)] - ws.Fmass_y[idx_fy(j, i, nx)]);
+            rho[c] = ws.rho_tild[c] * ws.Jr[c] + bal_mass * dtsv;
+        }
+    }
+
+    // 4. Dual momentum transport
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        const std::size_t j_prev = (j == 0) ? (periodic ? ny - 1 : 0) : (j - 1);
+        const std::size_t j_next = (j == ny - 1) ? (periodic ? 0 : ny - 1) : (j + 1);
+        const std::size_t i_start = periodic ? 0 : 1;
+
+        for (std::size_t i = i_start; i < nx; ++i) {
+            const std::size_t iL = (i == 0) ? (nx - 1) : (i - 1);
+            const std::size_t iR = i;
+            const std::size_t iR_next = (i == nx - 1) ? 0 : (i + 1);
+            const std::size_t f = idx_fx(j, i, nx);
+
+            const double rhof_new = 0.5 * (rho[idx_c(j, iL, nx)] + rho[idx_c(j, iR, nx)]);
+
+            const double f_R = 0.5 * (ws.Fmass_x[f] + ws.Fmass_x[idx_fx(j, iR_next, nx)]);
+            const double u_R = (f_R >= 0.0) ? ws.ux_tild[f] : ws.ux_tild[idx_fx(j, iR_next, nx)];
+
+            const double f_L = 0.5 * (ws.Fmass_x[idx_fx(j, iL, nx)] + ws.Fmass_x[f]);
+            const double u_L = (f_L >= 0.0) ? ws.ux_tild[idx_fx(j, iL, nx)] : ws.ux_tild[f];
+            const double f_T = 0.5 * (ws.Fmass_y[idx_fy(j + 1, iL, nx)] + ws.Fmass_y[idx_fy(j + 1, iR, nx)]);
+            const double u_T = (f_T >= 0.0) ? ws.ux_tild[f] : ws.ux_tild[idx_fx(j_next, i, nx)];
+
+            const double f_B = 0.5 * (ws.Fmass_y[idx_fy(j, iL, nx)] + ws.Fmass_y[idx_fy(j, iR, nx)]);
+            const double u_B = (f_B >= 0.0) ? ws.ux_tild[idx_fx(j_prev, i, nx)] : ws.ux_tild[f];
+
+            const double bal_vel = -(f_R * u_R - f_L * u_L + f_T * u_T - f_B * u_B);
+            ux[f] = (ws.rhof_x_tild[f] * ws.ux_tild[f] * ws.Jv_x[f] + bal_vel * dtsv) / rhof_new;
+        }
+
+        if (periodic) {
+            ux[idx_fx(j, nx, nx)] = ux[idx_fx(j, 0, nx)];
+        } else {
+            ux[idx_fx(j, 0, nx)]  = ws.ux_tild[idx_fx(j, 0, nx)];
+            ux[idx_fx(j, nx, nx)] = ws.ux_tild[idx_fx(j, nx, nx)];
+        }
+    }
+
+    const std::size_t j_start = periodic ? 0 : 1;
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = j_start; j < ny; ++j) {
+        const std::size_t jB = (j == 0) ? (ny - 1) : (j - 1);
+        const std::size_t jT = j;
+        const std::size_t jT_next = (j == ny - 1) ? 0 : (j + 1);
+
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t i_prev = (i == 0) ? (periodic ? nx - 1 : 0) : (i - 1);
+            const std::size_t i_next = (i == nx - 1) ? (periodic ? 0 : nx - 1) : (i + 1);
+            const std::size_t f = idx_fy(j, i, nx);
+
+            const double rhof_new = 0.5 * (rho[idx_c(jB, i, nx)] + rho[idx_c(jT, i, nx)]);
+
+            const double f_T = 0.5 * (ws.Fmass_y[f] + ws.Fmass_y[idx_fy(jT_next, i, nx)]);
+            const double v_T = (f_T >= 0.0) ? ws.uy_tild[f] : ws.uy_tild[idx_fy(jT_next, i, nx)];
+
+            const double f_B = 0.5 * (ws.Fmass_y[idx_fy(jB, i, nx)] + ws.Fmass_y[f]);
+            const double v_B = (f_B >= 0.0) ? ws.uy_tild[idx_fy(jB, i, nx)] : ws.uy_tild[f];
+
+            const double f_R = 0.5 * (ws.Fmass_x[idx_fx(jB, i + 1, nx)] + ws.Fmass_x[idx_fx(jT, i + 1, nx)]);
+            const double v_R = (f_R >= 0.0) ? ws.uy_tild[f] : ws.uy_tild[idx_fy(j, i_next, nx)];
+
+            const double f_L = 0.5 * (ws.Fmass_x[idx_fx(jB, i, nx)] + ws.Fmass_x[idx_fx(jT, i, nx)]);
+            const double v_L = (f_L >= 0.0) ? ws.uy_tild[idx_fy(j, i_prev, nx)] : ws.uy_tild[f];
+
+            const double bal_vel = -(f_T * v_T - f_B * v_B + f_R * v_R - f_L * v_L);
+            uy[f] = (ws.rhof_y_tild[f] * ws.uy_tild[f] * ws.Jv_y[f] + bal_vel * dtsv) / rhof_new;
+        }
+    }
+    for (std::size_t i = 0; i < nx; ++i) {
+        if (periodic) {
+            uy[idx_fy(ny, i, nx)] = uy[idx_fy(0, i, nx)];
+        } else {
+            uy[idx_fy(0, i, nx)]  = ws.uy_tild[idx_fy(0, i, nx)];
+            uy[idx_fy(ny, i, nx)] = ws.uy_tild[idx_fy(ny, i, nx)];
+        }
+    }
+
+    // 5. Energy update
+    if (entropic_solver) {
+        #pragma omp parallel for schedule(static) if(ncells >= 10000)
+        for (std::size_t c = 0; c < ncells; ++c) {
+            const double eint_tild = ws.eint_old[c] - (ws.Pi_tild[c] * ws.Divu[c] * dtsv) / ws.rho_old[c];
+            ws.rhoe_tild[c] = ws.rho_tild[c] * std::max(eint_tild, 1e-14);
+        }
+    } else {
+        #pragma omp parallel for schedule(static) if(ncells >= 10000)
+        for (std::size_t j = 0; j < ny; ++j) {
+            for (std::size_t i = 1; i < nx; ++i) {
+                const std::size_t cL = idx_c(j, i - 1, nx);
+                const std::size_t cR = idx_c(j, i, nx);
+                const double phif = 1.0 / (1.0 + ws.rho_old[cL] / ws.rho_old[cR]);
+                ws.Pif_x[idx_fx(j, i, nx)] = phif * ws.Pi_tild[cL] + (1.0 - phif) * ws.Pi_tild[cR];
+            }
+            if (periodic) {
+                const std::size_t cL = idx_c(j, nx - 1, nx);
+                const std::size_t c0 = idx_c(j, 0, nx);
+                const double phif0 = 1.0 / (1.0 + ws.rho_old[cL] / ws.rho_old[c0]);
+                ws.Pif_x[idx_fx(j, 0, nx)]  = phif0 * ws.Pi_tild[cL] + (1.0 - phif0) * ws.Pi_tild[c0];
+                ws.Pif_x[idx_fx(j, nx, nx)] = ws.Pif_x[idx_fx(j, 0, nx)];
+            } else {
+                ws.Pif_x[idx_fx(j, 0, nx)]  = ws.Pi_tild[idx_c(j, 0, nx)];
+                ws.Pif_x[idx_fx(j, nx, nx)] = ws.Pi_tild[idx_c(j, nx - 1, nx)];
+            }
+        }
+        #pragma omp parallel for schedule(static) if(ncells >= 10000)
+        for (std::size_t j = 1; j < ny; ++j) {
+            for (std::size_t i = 0; i < nx; ++i) {
+                const std::size_t cB = idx_c(j - 1, i, nx);
+                const std::size_t cT = idx_c(j, i, nx);
+                const double phif = 1.0 / (1.0 + ws.rho_old[cB] / ws.rho_old[cT]);
+                ws.Pif_y[idx_fy(j, i, nx)] = phif * ws.Pi_tild[cB] + (1.0 - phif) * ws.Pi_tild[cT];
+            }
+        }
+        for (std::size_t i = 0; i < nx; ++i) {
+            if (periodic) {
+                const std::size_t cT = idx_c(ny - 1, i, nx);
+                const std::size_t c0 = idx_c(0, i, nx);
+                const double phif0 = 1.0 / (1.0 + ws.rho_old[cT] / ws.rho_old[c0]);
+                ws.Pif_y[idx_fy(0, i, nx)]  = phif0 * ws.Pi_tild[cT] + (1.0 - phif0) * ws.Pi_tild[c0];
+                ws.Pif_y[idx_fy(ny, i, nx)] = ws.Pif_y[idx_fy(0, i, nx)];
+            } else {
+                ws.Pif_y[idx_fy(0, i, nx)]  = ws.Pi_tild[idx_c(0, i, nx)];
+                ws.Pif_y[idx_fy(ny, i, nx)] = ws.Pi_tild[idx_c(ny - 1, i, nx)];
+            }
+        }
+
+        #pragma omp parallel for schedule(static) if(ncells >= 10000)
+        for (std::size_t j = 0; j < ny; ++j) {
+            for (std::size_t i = 0; i < nx; ++i) {
+                const std::size_t c = idx_c(j, i, nx);
+                const double div_pi_u =
+                    dy * (ws.Pif_x[idx_fx(j, i + 1, nx)] * ws.ux_sharp[idx_fx(j, i + 1, nx)]
+                        - ws.Pif_x[idx_fx(j, i, nx)]     * ws.ux_sharp[idx_fx(j, i, nx)]) +
+                    dx * (ws.Pif_y[idx_fy(j + 1, i, nx)] * ws.uy_sharp[idx_fy(j + 1, i, nx)]
+                        - ws.Pif_y[idx_fy(j, i, nx)]     * ws.uy_sharp[idx_fy(j, i, nx)]);
+                const double etot_tild = (ws.rho_old[c] * ws.etot_old[c] - div_pi_u * dtsv) / ws.rho_old[c];
+                ws.rhoe_tild[c] = ws.rho_tild[c] * etot_tild;
+            }
+        }
+    }
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 1; i < nx; ++i) {
+            const std::size_t f = idx_fx(j, i, nx);
+            const double us = ws.ux_sharp[f];
+            const double re_up = (us > 0.0) ? ws.rhoe_tild[idx_c(j, i - 1, nx)]
+                                            : ws.rhoe_tild[idx_c(j, i, nx)];
+            ws.Fe_x[f] = dy * us * re_up;
+        }
+        const std::size_t f0  = idx_fx(j, 0, nx);
+        const std::size_t fnx = idx_fx(j, nx, nx);
+        if (periodic) {
+            const double us0 = ws.ux_sharp[f0];
+            const double re_up = (us0 > 0.0) ? ws.rhoe_tild[idx_c(j, nx - 1, nx)]
+                                             : ws.rhoe_tild[idx_c(j, 0, nx)];
+            ws.Fe_x[f0]  = dy * us0 * re_up;
+            ws.Fe_x[fnx] = ws.Fe_x[f0];
+        } else {
+            ws.Fe_x[f0]  = dy * ws.ux_sharp[f0]  * ws.rhoe_tild[idx_c(j, 0, nx)];
+            ws.Fe_x[fnx] = dy * ws.ux_sharp[fnx] * ws.rhoe_tild[idx_c(j, nx - 1, nx)];
+        }
+    }
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 1; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t f = idx_fy(j, i, nx);
+            const double vs = ws.uy_sharp[f];
+            const double re_up = (vs > 0.0) ? ws.rhoe_tild[idx_c(j - 1, i, nx)]
+                                            : ws.rhoe_tild[idx_c(j, i, nx)];
+            ws.Fe_y[f] = dx * vs * re_up;
+        }
+    }
+    for (std::size_t i = 0; i < nx; ++i) {
+        const std::size_t f0  = idx_fy(0, i, nx);
+        const std::size_t fny = idx_fy(ny, i, nx);
+        if (periodic) {
+            const double vs0 = ws.uy_sharp[f0];
+            const double re_up = (vs0 > 0.0) ? ws.rhoe_tild[idx_c(ny - 1, i, nx)]
+                                             : ws.rhoe_tild[idx_c(0, i, nx)];
+            ws.Fe_y[f0]  = dx * vs0 * re_up;
+            ws.Fe_y[fny] = ws.Fe_y[f0];
+        } else {
+            ws.Fe_y[f0]  = dx * ws.uy_sharp[f0]  * ws.rhoe_tild[idx_c(0, i, nx)];
+            ws.Fe_y[fny] = dx * ws.uy_sharp[fny] * ws.rhoe_tild[idx_c(ny - 1, i, nx)];
+        }
+    }
+
+    #pragma omp parallel for schedule(static) if(ncells >= 10000)
+    for (std::size_t j = 0; j < ny; ++j) {
+        for (std::size_t i = 0; i < nx; ++i) {
+            const std::size_t c = idx_c(j, i, nx);
+            const double bal_e =
+                -(ws.Fe_x[idx_fx(j, i + 1, nx)] - ws.Fe_x[idx_fx(j, i, nx)])
+                -(ws.Fe_y[idx_fy(j + 1, i, nx)] - ws.Fe_y[idx_fy(j, i, nx)]);
+            const double e_updated = (ws.rhoe_tild[c] * ws.Jr[c] + bal_e * dtsv) / rho[c];
+
+            if (entropic_solver) {
+                e[c] = std::max(e_updated, 1e-14);
+            } else {
+                const double uxL = ux[idx_fx(j, i, nx)];
+                const double uxR = ux[idx_fx(j, i + 1, nx)];
+                const double uyB = uy[idx_fy(j, i, nx)];
+                const double uyT = uy[idx_fy(j + 1, i, nx)];
+                const double ecin_new = 0.25 * (uxL * uxL + uxR * uxR + uyB * uyB + uyT * uyT);
+                e[c] = std::max(e_updated - ecin_new, 1e-14);
+            }
+        }
+    }
+}
+
+std::size_t run_euler_2d(
+    double* __restrict__ rho,
+    double* __restrict__ e,
+    double* __restrict__ ux,
+    double* __restrict__ uy,
+    std::size_t nx,
+    std::size_t ny,
+    double dx,
+    double dy,
+    double t_end,
+    double gamma,
+    double cfl,
+    bool periodic
+) {
+    double t = 0.0;
+    std::size_t n_steps = 0;
+    const std::size_t max_steps = 10000;
+
+    while (t < t_end) {
+        double dt = compute_dt_2d(rho, e, ux, uy, nx, ny, dx, dy, gamma, cfl, periodic);
+        if (!(dt > 1e-8) || !(dt < 10.0) || n_steps >= max_steps) {
+            throw std::runtime_error(
+                "2D solver stopped: time step collapsed (dt=" + std::to_string(dt) +
+                ") at step " + std::to_string(n_steps)
+            );
+        }
+
+        if (t + dt > t_end) {
+            dt = t_end - t;
+        }
+        step_euler_2d(rho, e, ux, uy, nx, ny, dx, dy, dt, gamma, periodic);
+        t += dt;
+        ++n_steps;
+    }
+    return n_steps;
+}
+
+
+
+} // namespace slp
+
