@@ -1,6 +1,6 @@
 # Staggered Lagrange-Projection (SLP) Euler Solver
 
-[![C++17 & Python CI](https://github.com/actions/workflows/ci.yml/badge.svg)](https://github.com/actions/workflows/ci.yml/badge.svg)
+[![C++17 & Python CI](https://github.com/PiFarn/staggered-lagrange-projection/actions/workflows/ci.yml/badge.svg)](https://github.com/PiFarn/staggered-lagrange-projection/actions/workflows/ci.yml/badge.svg)
 
 High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interface for the compressible Euler equations using a **Staggered Lagrange-Projection (MAC & Crouzeix-Raviart)** discretization, featuring both **Explicit All-Mach** and **IMEX (Implicit-Explicit)** time-stepping schemes.
 
@@ -61,7 +61,7 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ### 7. Mesh Convergence, 3D VTK Animation & 2D Supersonic Jet Propulsion
 
-| Mesh Convergence ($L^1$ Error) | 3D Sedov Blast Animation (VTK) | 2D Supersonic Jet Propulsion (GIF) |
+| Mesh Convergence ($L^1$ Error) | 3D Sedov Blast Animation (VTK) | 2D Supersonic Jet Propulsion |
 | :---: | :---: | :---: |
 | ![Mesh Convergence](results/imex_convergence/mesh_convergence.png) | ![3D Sedov VTK GIF](results/3d/anim_sedov_3d_vtk.gif) | ![2D Jet Propulsion](results/2d/anim_jet_2d.gif) |
 
