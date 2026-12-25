@@ -40,9 +40,10 @@ Raffinement local autour de la discontinuité de contact et du choc à nombre de
 ---
 
 ### 4. Maillages Non Structurés Triangulaires (Crouzeix-Raviart)
-Explosion cylindrique 2D sur maillage triangulaire irrégulier (7 200 triangles) :
+| Explosion Cylindrique 2D (7 200 triangles) | Explosion Sphérique 3D (24 576 tétraèdres) |
 
-![Blast Cylindrique Crouzeix-Raviart](results/sedov_cr2d_7200tri.png)
+| :---: | :---: |
+| ![Blast Cylindrique CR 2D](results/sedov_cr2d_7200tri.png) | ![Blast Sphérique CR 3D](results/sedov_cr_3d_volumetric_16x16x16.png) |
 
 ---
 
