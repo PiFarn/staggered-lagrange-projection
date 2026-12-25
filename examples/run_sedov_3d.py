@@ -12,48 +12,56 @@ def save_sedov_3d_perspective(mesh, rho, n, tmax):
     mid = n // 2
     vmin, vmax = 0.08, float(np.percentile(rho, 99.5))
     norm = plt.Normalize(vmin=vmin, vmax=vmax)
-    cmap = plt.cm.viridis
+    cmap = plt.cm.inferno
 
-    # 1. Three orthogonal mid-planes on the back half-spaces (clear 3D corner cutaway)
+    # 1. Three orthogonal cutaway planes intersecting at (0,0,0) with full interior gradient
+    # Plane z = 0 (excluding front-right octant x>0, y<0)
     X_xy, Y_xy = np.meshgrid(mesh.x_cell, mesh.y_cell)
-    ax.plot_surface(X_xy, Y_xy, np.full_like(X_xy, -1.0), facecolors=cmap(norm(rho[mid, :, :])),
-                    shade=False, rstride=1, cstride=1, antialiased=True)
+    Z_xy = np.zeros_like(X_xy)
+    c_xy = cmap(norm(rho[mid, :, :]))
+    c_xy[:mid, mid:, 3] = 0.0
+    ax.plot_surface(X_xy, Y_xy, Z_xy, facecolors=c_xy, shade=False, rstride=1, cstride=1, antialiased=True)
 
+    # Plane y = 0 (upper & lower, excluding front-right octant x>0, z>0)
     X_xz, Z_xz = np.meshgrid(mesh.x_cell, mesh.z_cell)
-    ax.plot_surface(X_xz, np.full_like(X_xz, 1.0), Z_xz, facecolors=cmap(norm(rho[:, mid, :])),
-                    shade=False, rstride=1, cstride=1, antialiased=True)
+    Y_xz = np.zeros_like(X_xz)
+    c_xz = cmap(norm(rho[:, mid, :]))
+    c_xz[mid:, mid:, 3] = 0.0
+    ax.plot_surface(X_xz, Y_xz, Z_xz, facecolors=c_xz, shade=False, rstride=1, cstride=1, antialiased=True)
 
+    # Plane x = 0 (excluding front-right octant y<0, z>0)
     Y_yz, Z_yz = np.meshgrid(mesh.y_cell, mesh.z_cell)
-    ax.plot_surface(np.full_like(Y_yz, -1.0), Y_yz, Z_yz, facecolors=cmap(norm(rho[:, :, mid])),
-                    shade=False, rstride=1, cstride=1, antialiased=True)
+    X_yz = np.zeros_like(Y_yz)
+    c_yz = cmap(norm(rho[:, :, mid]))
+    c_yz[mid:, :mid, 3] = 0.0
+    ax.plot_surface(X_yz, Y_yz, Z_yz, facecolors=c_yz, shade=False, rstride=1, cstride=1, antialiased=True)
 
-    # 2. Smooth 3D Isosurface of the spherical shock front (octant-clipped to show interior)
-    rho_clipped = rho.copy()
-    rho_clipped[mid:, :mid, mid:] = 0.0  # Open front octant to reveal inner cavity
-    level = 1.0 + 0.45 * (float(np.max(rho)) - 1.0)
-    verts, faces, _, _ = marching_cubes(rho_clipped, level=level, spacing=(mesh.dz[0], mesh.dy[0], mesh.dx[0]))
+    # 2. Translucent smooth 3D shock shell (octant clipped)
+    rho_clip = rho.copy()
+    rho_clip[mid:, :mid, mid:] = 0.0
+    level = 1.0 + 0.42 * (float(np.max(rho)) - 1.0)
+    verts, faces, _, _ = marching_cubes(rho_clip, level=level, spacing=(mesh.dz[0], mesh.dy[0], mesh.dx[0]))
     vx = mesh.x_cell[0] + verts[:, 2]
     vy = mesh.y_cell[0] + verts[:, 1]
     vz = mesh.z_cell[0] + verts[:, 0]
-    ax.plot_trisurf(vx, vy, faces, vz, color="#fde725", alpha=0.78, shade=True, linewidth=0.0)
+    ax.plot_trisurf(vx, vy, faces, vz, color="#fcffa4", alpha=0.28, shade=True, linewidth=0.0)
 
     mappable = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
     mappable.set_array([])
     fig.colorbar(mappable, ax=ax, shrink=0.62, pad=0.08, label="Density ($\\rho$)")
 
-    ax.set_xlim(-1.0, 1.0)
-    ax.set_ylim(-1.0, 1.0)
-    ax.set_zlim(-1.0, 1.0)
-    ax.set_xlabel("X", labelpad=8)
-    ax.set_ylabel("Y", labelpad=8)
-    ax.set_zlabel("Z", labelpad=8)
-    ax.view_init(elev=25, azim=-45)
-    ax.set_title(f"3D Sedov Spherical Blast — Isosurface & Orthogonal Slices (t={tmax})", pad=12)
+    ticks = [-0.8, -0.4, 0.0, 0.4, 0.8]
+    ax.set_xticks(ticks); ax.set_yticks(ticks); ax.set_zticks(ticks)
+    ax.set_xlim(-1.0, 1.0); ax.set_ylim(-1.0, 1.0); ax.set_zlim(-1.0, 1.0)
+    ax.set_box_aspect([1, 1, 1])
+    ax.set_xlabel("X", labelpad=8); ax.set_ylabel("Y", labelpad=8); ax.set_zlabel("Z", labelpad=8)
+    ax.view_init(elev=26, azim=-45)
+    ax.set_title(f"3D Sedov Spherical Blast — Volumetric Octant Cutaway (t={tmax})", pad=12)
     plt.tight_layout()
     out_3d = f"sedov_3d_volumetric_{n}x{n}x{n}.png"
     plt.savefig(out_3d, dpi=180)
     plt.close(fig)
-    print(f"Saved improved 3D volumetric cutaway to {out_3d}")
+    print(f"Saved clean 3D Sedov visualization to {out_3d}")
 
 
 def main():

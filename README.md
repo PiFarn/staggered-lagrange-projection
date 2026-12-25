@@ -2,67 +2,63 @@
 
 [![C++17 & Python CI](https://github.com)](https://github.com)
 
+High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interface for the compressible Euler equations using a **Staggered Lagrange-Projection (MAC & Crouzeix-Raviart)** discretization, featuring both **Explicit All-Mach** and **IMEX (Implicit-Explicit)** time-stepping schemes.
 
-Solveur haute performance **C++17 / OpenMP** avec interface **Python (`pybind11`)** pour les équations d'Euler compressibles en formulation **Lagrange-Projection décalée (Staggered Lagrange-Projection / MAC & Crouzeix-Raviart)**, incluant les schémas **Explicite All-Mach** et **IMEX (Implicite-Explicite)**.
+## Key Features
 
-## Fonctionnalités principales
-
-* **Solveurs Explicites 1D, 2D et 3D Cartésiens (MAC)** :
-  * Maillages uniformes et **maillages étirés non-uniformes** (\(\Delta x_i, \Delta y_j, \Delta z_k\) variables via `from_stretched`).
-  * Conditions aux limites de **Neumann** et **Périodiques**.
-  * Préservation exacte des discontinuités de contact et des écoulements stationnaires, conservation stricte de la masse et de l'énergie totale.
-* **Solveurs IMEX (Implicite-Explicite) 1D, 2D et 3D** :
-  * Phase acoustique implicite résolue sur la pression \(\Pi^{\sharp}\) (algorithme exact de **Thomas / Sherman-Morrison** en 1D, **Gradient Conjugué préconditionné Jacobi** parallélisé OpenMP en 2D et 3D).
-  * Pas de temps dicté uniquement par la vitesse matérielle \(\vert{}\mathbf{u}\vert{}\) (indépendant de la célérité du son c à très bas nombre de Mach \(M \ll 1\)).
-* **Solveur 2D Non Structuré Triangulaire (Crouzeix-Raviart \(\mathbb{P}_1^{\text{nc}} \times \mathbb{P}_0\))** :
-  * Densité et énergie interne aux centres des triangles, vitesses aux milieux des arêtes sur maillages irréguliers (`TriangularMesh2D`).
+* **1D, 2D & 3D Cartesian Explicit Solvers (MAC Grid)**:
+  * Supports both uniform and **non-uniform stretched meshes** (\(\Delta x_i, \Delta y_j, \Delta z_k\) via `from_stretched`).
+  * Supports **Neumann** and **Periodic** boundary conditions.
+  * Exact preservation of isolated contact discontinuities and stationary uniform flows, with strict conservation of mass and total energy.
+* **1D, 2D & 3D IMEX (Implicit-Explicit) Solvers**:
+  * Implicit acoustic pressure step solved for \(\Pi^{\sharp}\) (exact **Thomas / Sherman-Morrison** tridiagonal solver in 1D; OpenMP-parallel **Jacobi-Preconditioned Conjugate Gradient** in 2D and 3D).
+  * Time step governed solely by the material velocity \(\vert{}\mathbf{u}\vert{}\), independent of the acoustic sound speed \(c\) in the low-Mach limit (\(M \ll 1\)).
+* **2D & 3D Unstructured Solvers (Crouzeix-Raviart \(\mathbb{P}_1^{\text{nc}} \times \mathbb{P}_0\))**:
+  * **2D Triangular (`TriangularMesh2D`, `StaggeredEulerSolverCR2D`)**: cell-centered density and internal energy on triangles, edge-centered velocities.
+  * **3D Tetrahedral (`TetrahedralMesh3D`, `StaggeredEulerSolverCR3D`)**: cell-centered scalars on tetrahedra, face-centered velocities on distorted 3D tetrahedral meshes.
 
 ---
 
-## Galerie de Validation & Benchmarks
+## Validation & Benchmark Gallery
 
-### 1. Schéma IMEX vs Explicite à très bas Mach (M = 10⁻³)
-Préservation du tourbillon stationnaire de Gresho en régime quasi-incompressible (M = 10⁻³) avec un pas de temps matériel ~ 400× supérieur à la limite CFL acoustique :
+### 1. Low-Mach IMEX vs Explicit Solver (\(M = 10^{-3}\))
+Stationary 2D Gresho vortex at \(M = 10^{-3}\): the IMEX solver achieves a **132.5× speedup** (87 material steps vs 142,325 acoustic steps) with identical kinetic energy preservation (\(E_k / E_{k0} = 0.814\)):
 
-![Benchmark IMEX Gresho](results/benchmark_imex_gresho_M1e-03.png)
+![Low-Mach IMEX Gresho Benchmark](results/benchmark_imex_gresho_M1e-03.png)
 
-### 2. Maillages étirés non-uniformes (Tube de Sod 1D)
-Raffinement local autour de la discontinuité de contact et du choc à nombre de mailles égal (\(n_x = 150\)) :
+### 2. Non-Uniform Stretched Meshes (1D Sod Shock Tube)
+Local mesh clustering around the contact discontinuity and shock front at equal cell count (\(n_x = 150\)):
 
-![Sod Uniforme vs Étiré](results/sod_uniform_vs_stretched.png)
+![Sod Uniform vs Stretched](results/sod_uniform_vs_stretched.png)
 
-### 3. Simulations 3D (Sedov Sphérique & Vortex de Taylor-Green)
+### 3. 3D Cartesian Simulations (Spherical Sedov Blast & Taylor-Green Vortex)
 
-| Explosion sphérique de Sedov 3D (64³) | Propagation de l'onde de choc 3D (GIF) | Vortex de Taylor-Green 3D (64³) |
+| 3D Spherical Sedov Blast (\(64^3\)) | 3D Shock Propagation (GIF) | 3D Taylor-Green Vortex (\(64^3\)) |
 | :---: | :---: | :---: |
-| ![Sedov 3D Volumétrique](results/sedov_3d_volumetric_64x64x64.png) | ![Sedov 3D Animation](results/anim_sedov_3d_64x64x64.gif) | ![Taylor-Green 3D](results/tgv_3d_volumetric_64x64x64.png) |
+| ![3D Sedov Volumetric](results/sedov_3d_volumetric_64x64x64.png) | ![3D Sedov Animation](results/anim_sedov_3d_64x64x64.gif) | ![3D Taylor-Green Vortex](results/tgv_3d_volumetric_64x64x64.png) |
 
----
+### 4. Unstructured 2D Triangular & 3D Tetrahedral Crouzeix-Raviart Meshes
 
-### 4. Maillages Non Structurés Triangulaires (Crouzeix-Raviart)
-| Explosion Cylindrique 2D (7 200 triangles) | Explosion Sphérique 3D (24 576 tétraèdres) |
-
+| 2D Cylindrical Blast (7,200 triangles) | 3D Spherical Blast (63,888 distorted tetrahedra) |
 | :---: | :---: |
-| ![Blast Cylindrique CR 2D](results/sedov_cr2d_7200tri.png) | ![Blast Sphérique CR 3D](results/sedov_cr_3d_volumetric_16x16x16.png) |
+| ![2D CR Cylindrical Blast](results/blast_cr_2d.png) | ![3D CR Tetrahedral Blast](results/sedov_cr_3d_volumetric.png) |
 
----
+### 5. 2D Fluid Dynamics Animations (Cartesian & Unstructured)
 
-### 5. Dynamique des Fluides 2D (Animations Cartésiennes & Non Structurées)
-
-| Instabilité de Kelvin-Helmholtz (180×180) | Tourbillon de Gresho (100×100) | Choc-Bulle Triangulaire CR (80×80) |
+| Kelvin-Helmholtz Instability (\(180\times 180\)) | Gresho Vortex (\(100\times 100\)) | Unstructured CR Shock-Bubble (\(80\times 80\)) |
 | :---: | :---: | :---: |
-| ![Kelvin-Helmholtz 2D](results/animated_2d/anim_khi_180x180.gif) | ![Gresho 2D](results/animated_2d/anim_gresho_100x100.gif) | ![Choc-Bulle CR 2D](results/animated_2d/anim_shock_bubble_cr_80x80.gif) |
+| ![2D Kelvin-Helmholtz](results/animated_2d/anim_khi_180x180.gif) | ![2D Gresho Vortex](results/animated_2d/anim_gresho_100x100.gif) | ![2D CR Shock-Bubble](results/animated_2d/anim_shock_bubble_cr_80x80.gif) |
 
 ---
 
-## Installation et Tests
+## Installation & Testing
 
 ```bash
 pip install --no-build-isolation -e .
 pytest -v
 ```
 
-## Démarrage rapide (Python)
+## Quick Start (Python)
 
 ```python
 import numpy as np
