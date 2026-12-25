@@ -1,6 +1,6 @@
 # Staggered Lagrange-Projection (SLP) Euler Solver
 
-[![C++17 & Python CI](https://github.com/PiFarn/staggered-lagrange-projection/actions/workflows/ci.yml/badge.svg)](https://github.com/PiFarn/staggered-lagrange-projection/actions/workflows/ci.yml/badge.svg)
+[![C++17 & Python CI](https://github.com/PiFarn/staggered-lagrange-projection/actions/workflows/ci.yml/badge.svg)](https://github.com/PiFarn/staggered-lagrange-projection/actions/workflows/ci.yml)
 
 High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interface for the compressible Euler equations using a **Staggered Lagrange-Projection (MAC & Crouzeix-Raviart)** discretization, featuring both **Explicit All-Mach** and **IMEX (Implicit-Explicit)** time-stepping schemes.
 
