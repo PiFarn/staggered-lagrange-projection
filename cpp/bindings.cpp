@@ -3,6 +3,7 @@
 #include "slp_kernel.hpp"
 #include "slp_cr_kernel.hpp"
 #include "slp_kernel_3d.hpp"
+#include "slp_cr_3d_kernel.hpp"
 
 namespace py = pybind11;
 using ArrD  = py::array_t<double, py::array::c_style>;
@@ -90,5 +91,17 @@ PYBIND11_MODULE(_slp_core, m) {
     m.def("run_euler_imex_3d", [](ArrD r, ArrD e, ArrD ux, ArrD uy, ArrD uz, ArrDC dx, ArrDC dy, ArrDC dz, double te, double g, double cfl, bool per) {
         py::gil_scoped_release rel;
         return slp::run_euler_imex_3d(r.mutable_data(), e.mutable_data(), ux.mutable_data(), uy.mutable_data(), uz.mutable_data(), dx.data(), dy.data(), dz.data(), r.shape(2), r.shape(1), r.shape(0), te, g, cfl, per);
+    });
+
+    m.def("compute_dt_cr_3d", [](ArrDC r, ArrDC e, ArrDC ux, ArrDC uy, ArrDC uz, ArrDC cv, ArrDC fa, ArrDC fn, ArrIC cf, double g, double cfl) {
+        return slp::compute_dt_cr_3d(r.data(), e.data(), ux.data(), uy.data(), uz.data(), cv.data(), fa.data(), fn.data(), cf.data(), r.size(), g, cfl);
+    });
+    m.def("step_euler_cr_3d", [](ArrD r, ArrD e, ArrD ux, ArrD uy, ArrD uz, ArrDC cv, ArrDC dv, ArrDC fa, ArrDC fn, ArrIC fc, ArrIC cf, ArrDC cfs, double dt, double g) {
+        py::gil_scoped_release rel;
+        slp::step_euler_cr_3d(r.mutable_data(), e.mutable_data(), ux.mutable_data(), uy.mutable_data(), uz.mutable_data(), cv.data(), dv.data(), fa.data(), fn.data(), fc.data(), cf.data(), cfs.data(), r.size(), ux.size(), dt, g);
+    });
+    m.def("run_euler_cr_3d", [](ArrD r, ArrD e, ArrD ux, ArrD uy, ArrD uz, ArrDC cv, ArrDC dv, ArrDC fa, ArrDC fn, ArrIC fc, ArrIC cf, ArrDC cfs, double te, double g, double cfl) {
+        py::gil_scoped_release rel;
+        return slp::run_euler_cr_3d(r.mutable_data(), e.mutable_data(), ux.mutable_data(), uy.mutable_data(), uz.mutable_data(), cv.data(), dv.data(), fa.data(), fn.data(), fc.data(), cf.data(), cfs.data(), r.size(), ux.size(), te, g, cfl);
     });
 }

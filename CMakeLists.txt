@@ -19,6 +19,7 @@ pybind11_add_module(_slp_core
     cpp/slp_kernel.cpp
     cpp/slp_cr_kernel.cpp
     cpp/slp_kernel_3d.cpp
+    cpp/slp_cr_3d_kernel.cpp
 )
 
 target_include_directories(_slp_core PRIVATE cpp)

@@ -4,6 +4,7 @@ from . import _slp_core
 from .eos import IdealGasEOS
 from .mesh import StaggeredMesh1D, StaggeredMesh2D, StaggeredMesh3D
 from .mesh_tri import TriangularMesh2D
+from .mesh_tet import TetrahedralMesh3D
 
 class StaggeredEulerSolver1D:
     def __init__(self, mesh: StaggeredMesh1D, eos: IdealGasEOS, cfl: float = 0.45, bc_type: str = "neumann"):
@@ -193,5 +194,38 @@ class StaggeredEulerIMEXSolver3D:
         uz = np.ascontiguousarray(uz, dtype=np.float64)
         n = _slp_core.run_euler_imex_3d(
             rho, e, ux, uy, uz, self.mesh.dx, self.mesh.dy, self.mesh.dz, float(t_end), self.eos.gamma, self.cfl, self.periodic
+        )
+        return rho, e, ux, uy, uz, int(n)
+
+class StaggeredEulerSolverCR3D:
+    def __init__(self, mesh: TetrahedralMesh3D, eos: IdealGasEOS, cfl: float = 0.4):
+        self.mesh, self.eos, self.cfl = mesh, eos, float(cfl)
+
+    def compute_dt(self, rho: np.ndarray, e: np.ndarray, ux: np.ndarray, uy: np.ndarray, uz: np.ndarray) -> float:
+        return float(_slp_core.compute_dt_cr_3d(
+            rho, e, ux, uy, uz, self.mesh.cell_volume, self.mesh.face_area,
+            self.mesh.face_normal, self.mesh.cell_faces, self.eos.gamma, self.cfl
+        ))
+
+    def step(self, rho: np.ndarray, e: np.ndarray, ux: np.ndarray, uy: np.ndarray, uz: np.ndarray, dt: float | None = None) -> float:
+        if dt is None:
+            dt = self.compute_dt(rho, e, ux, uy, uz)
+        _slp_core.step_euler_cr_3d(
+            rho, e, ux, uy, uz, self.mesh.cell_volume, self.mesh.dual_volume,
+            self.mesh.face_area, self.mesh.face_normal, self.mesh.face_cells,
+            self.mesh.cell_faces, self.mesh.cell_face_signs, float(dt), self.eos.gamma
+        )
+        return float(dt)
+
+    def run(self, rho: np.ndarray, e: np.ndarray, ux: np.ndarray, uy: np.ndarray, uz: np.ndarray, t_end: float):
+        rho = np.ascontiguousarray(rho, dtype=np.float64)
+        e = np.ascontiguousarray(e, dtype=np.float64)
+        ux = np.ascontiguousarray(ux, dtype=np.float64)
+        uy = np.ascontiguousarray(uy, dtype=np.float64)
+        uz = np.ascontiguousarray(uz, dtype=np.float64)
+        n = _slp_core.run_euler_cr_3d(
+            rho, e, ux, uy, uz, self.mesh.cell_volume, self.mesh.dual_volume,
+            self.mesh.face_area, self.mesh.face_normal, self.mesh.face_cells,
+            self.mesh.cell_faces, self.mesh.cell_face_signs, float(t_end), self.eos.gamma, self.cfl
         )
         return rho, e, ux, uy, uz, int(n)

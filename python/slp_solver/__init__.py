@@ -2,7 +2,8 @@ from .mesh import StaggeredMesh1D, StaggeredMesh2D, StaggeredMesh3D
 from .eos import IdealGasEOS
 from .solver import StaggeredEulerSolver1D, StaggeredEulerIMEXSolver1D, StaggeredEulerSolver2D, StaggeredEulerIMEXSolver2D, StaggeredEulerSolver3D, StaggeredEulerIMEXSolver3D
 from .mesh_tri import TriangularMesh2D
-from .solver import StaggeredEulerSolverCR2D
+from .mesh_tet import TetrahedralMesh3D
+from .solver import StaggeredEulerSolverCR2D, StaggeredEulerSolverCR3D
 
 __all__ = [
     "StaggeredMesh1D",
@@ -11,5 +12,6 @@ __all__ = [
     "StaggeredEulerSolver1D, StaggeredEulerIMEXSolver1D",
     "StaggeredEulerSolver2D, StaggeredEulerIMEXSolver2D, StaggeredEulerSolver3D, StaggeredEulerIMEXSolver3D",
     "TriangularMesh2D",
-    "StaggeredEulerSolverCR2D"
+    "TetrahedralMesh3D",
+    "StaggeredEulerSolverCR2D, StaggeredEulerSolverCR3D"
 ]
