@@ -7,13 +7,13 @@ High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interf
 ## Key Features
 
 * **1D, 2D & 3D Cartesian Explicit Solvers (MAC Grid)**:
-  * Supports both uniform and **non-uniform stretched meshes** (\(\Delta x_i, \Delta y_j, \Delta z_k\) via `from_stretched`).
+  * Supports both uniform and **non-uniform stretched meshes** ($\Delta x_i, \Delta y_j, \Delta z_k$ via `from_stretched`).
   * Supports **Neumann** and **Periodic** boundary conditions.
   * Exact preservation of isolated contact discontinuities and stationary uniform flows, with strict conservation of mass and total energy.
 * **1D, 2D & 3D IMEX (Implicit-Explicit) Solvers**:
-  * Implicit acoustic pressure step solved for \(\Pi^{\sharp}\) (exact **Thomas / Sherman-Morrison** tridiagonal solver in 1D; OpenMP-parallel **Jacobi-Preconditioned Conjugate Gradient** in 2D and 3D).
-  * Time step governed solely by the material velocity \(\vert{}\mathbf{u}\vert{}\), independent of the acoustic sound speed \(c\) in the low-Mach limit (\(M \ll 1\)).
-* **2D & 3D Unstructured Solvers (Crouzeix-Raviart \(\mathbb{P}_1^{\text{nc}} \times \mathbb{P}_0\))**:
+  * Implicit acoustic pressure step solved for $\Pi^{\sharp}$ (exact **Thomas / Sherman-Morrison** tridiagonal solver in 1D; OpenMP-parallel **Jacobi-Preconditioned Conjugate Gradient** in 2D and 3D).
+  * Time step governed solely by the material velocity $\vert{}\mathbf{u}\vert{}$, independent of the acoustic sound speed $c$ in the low-Mach limit ($M \ll 1$).
+* **2D & 3D Unstructured Solvers (Crouzeix-Raviart $\mathbb{P}_1^{\text{nc}} \times \mathbb{P}_0$)**:
   * **2D Triangular (`TriangularMesh2D`, `StaggeredEulerSolverCR2D`)**: cell-centered density and internal energy on triangles, edge-centered velocities.
   * **3D Tetrahedral (`TetrahedralMesh3D`, `StaggeredEulerSolverCR3D`)**: cell-centered scalars on tetrahedra, face-centered velocities on distorted 3D tetrahedral meshes.
 
@@ -21,19 +21,19 @@ High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interf
 
 ## Validation & Benchmark Gallery
 
-### 1. Low-Mach IMEX vs Explicit Solver (\(M = 10^{-3}\))
-Stationary 2D Gresho vortex at \(M = 10^{-3}\): the IMEX solver achieves a **132.5× speedup** (87 material steps vs 142,325 acoustic steps) with identical kinetic energy preservation (\(E_k / E_{k0} = 0.814\)):
+### 1. Low-Mach IMEX vs Explicit Solver ($M = 10^{-3}$)
+Stationary 2D Gresho vortex at $M = 10^{-3}$: the IMEX solver achieves a **132.5× speedup** (87 material steps vs 142,325 acoustic steps) with identical kinetic energy preservation ($E_k / E_{k0} = 0.814$):
 
 ![Low-Mach IMEX Gresho Benchmark](results/imex_convergence/benchmark_imex_gresho_M1e-03.png)
 
 ### 2. Non-Uniform Stretched Meshes (1D Sod Shock Tube)
-Local mesh clustering around the contact discontinuity and shock front at equal cell count (\(n_x = 150\)):
+Local mesh clustering around the contact discontinuity and shock front at equal cell count ($n_x = 150$):
 
 ![Sod Uniform vs Stretched](results/1d/sod_uniform_vs_stretched.png)
 
 ### 3. 3D Cartesian Simulations (Spherical Sedov Blast & Taylor-Green Vortex)
 
-| 3D Spherical Sedov Blast (\(64^3\)) | 3D Shock Propagation (GIF) | 3D Taylor-Green Vortex (\(64^3\)) |
+| 3D Spherical Sedov Blast (64³) | 3D Shock Propagation (GIF) | 3D Taylor-Green Vortex (64³) |
 | :---: | :---: | :---: |
 | ![3D Sedov Volumetric](results/3d/sedov_3d_volumetric_64x64x64.png) | ![3D Sedov Animation](results/3d/anim_sedov_3d_64x64x64.gif) | ![3D Taylor-Green Vortex](results/3d/tgv_3d_volumetric_64x64x64.png) |
 
@@ -45,7 +45,7 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ### 5. 2D Fluid Dynamics Animations (Cartesian & Unstructured)
 
-| Kelvin-Helmholtz Instability (\(180\times 180\)) | Gresho Vortex (\(100\times 100\)) | Unstructured CR Shock-Bubble (\(80\times 80\)) |
+| Kelvin-Helmholtz Instability (180×180) | Gresho Vortex (100×100) | Unstructured CR Shock-Bubble (80×80) |
 | :---: | :---: | :---: |
 | ![2D Kelvin-Helmholtz](results/2d/anim_khi_180x180.gif) | ![2D Gresho Vortex](results/2d/anim_gresho_100x100.gif) | ![2D CR Shock-Bubble](results/2d/anim_shock_bubble_cr_80x80.gif) |
 
