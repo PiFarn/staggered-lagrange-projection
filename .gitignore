@@ -6,3 +6,24 @@ __pycache__/
 .pytest_cache/
 /tmp/
 docs/
+
+# Ignore generated local benchmarks except README gallery assets
+results/**
+!results/**/
+!results/1d/sod_uniform_vs_stretched.png
+!results/1d/woodward_colella_1d.png
+!results/2d/anim_gresho_100x100.gif
+!results/2d/anim_jet_2d.gif
+!results/2d/anim_khi_180x180.gif
+!results/2d/anim_shock_bubble_cr_80x80.gif
+!results/2d/animated_2d/anim_case3_180x180.gif
+!results/2d/double_mach_reflection_2d.png
+!results/2d/sedov_cr2d_7200tri.png
+!results/3d/anim_sedov_3d_64x64x64.gif
+!results/3d/anim_sedov_3d_vtk.gif
+!results/3d/khi_3d_64x64x64.png
+!results/3d/sedov_3d_volumetric_64x64x64.png
+!results/3d/sedov_cr_3d_volumetric.png
+!results/3d/tgv_3d_volumetric_64x64x64.png
+!results/imex_convergence/benchmark_imex_gresho_M1e-03.png
+!results/imex_convergence/mesh_convergence.png
