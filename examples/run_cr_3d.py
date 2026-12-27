@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from scipy.interpolate import NearestNDInterpolator
 from skimage.measure import marching_cubes
-from slp_solver import TetrahedralMesh3D, IdealGasEOS, StaggeredEulerSolverCR3D
+from slp_solver import TetrahedralMesh3D, IdealGasEOS, StaggeredEulerSolverCR3D, StaggeredEulerIMEXSolverCR3D
 
 
 def slice_tetrahedra_plane(nodes, tets, cell_vals, axis: int, coord: float, octant_filter):
@@ -53,6 +53,7 @@ def main():
     parser.add_argument("--jitter", type=float, default=0.18, help="Mesh distortion jitter (default: 0.18)")
     parser.add_argument("--cfl", type=float, default=0.35, help="CFL number (default: 0.35)")
     parser.add_argument("--tmax", type=float, default=0.10, help="Final physical time (default: 0.10)")
+    parser.add_argument("--imex", action="store_true", help="Use IMEX CR-3D solver")
     args = parser.parse_args()
 
     mesh = TetrahedralMesh3D.from_box(
@@ -61,7 +62,7 @@ def main():
         jitter=args.jitter, seed=42
     )
     eos = IdealGasEOS(gamma=1.4)
-    solver = StaggeredEulerSolverCR3D(mesh, eos, cfl=args.cfl)
+    solver = StaggeredEulerIMEXSolverCR3D(mesh, eos, cfl=args.cfl) if args.imex else StaggeredEulerSolverCR3D(mesh, eos, cfl=args.cfl)
 
     r_cells = np.linalg.norm(mesh.cell_centers, axis=1)
     rho = np.ones(mesh.n_cells)
@@ -80,6 +81,7 @@ def main():
 
     fig3d = plt.figure(figsize=(9.5, 8))
     ax3d = fig3d.add_subplot(111, projection="3d")
+    ax3d.computed_zorder = False
 
     vmin, vmax = 0.12, float(np.percentile(rho, 99.2))
     norm = plt.Normalize(vmin=vmin, vmax=vmax)
@@ -112,11 +114,12 @@ def main():
     Zg, Yg, Xg = np.meshgrid(g1, g1, g1, indexing="ij")
     interp = NearestNDInterpolator(mesh.cell_centers, rho)
     rho_grid = interp(Xg, Yg, Zg)
-    rho_grid[(Xg > 0.0) & (Yg < 0.0) & (Zg > 0.0)] = 0.0
     level = 1.0 + 0.42 * (float(np.max(rho)) - 1.0)
     verts, faces, _, _ = marching_cubes(rho_grid, level=level, spacing=(2.0 / (ng - 1),) * 3)
+    vx, vy, vz = -1.0 + verts[:, 2], -1.0 + verts[:, 1], -1.0 + verts[:, 0]
+    keep = ~((np.mean(vx[faces], axis=1) > 0.0) & (np.mean(vy[faces], axis=1) < 0.0) & (np.mean(vz[faces], axis=1) > 0.0))
     ax3d.plot_trisurf(
-        -1.0 + verts[:, 2], -1.0 + verts[:, 1], faces, -1.0 + verts[:, 0],
+        vx, vy, faces[keep], vz,
         color="#fcffa4", alpha=0.26, shade=True, linewidth=0.0
     )
 

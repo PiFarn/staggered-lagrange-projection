@@ -44,7 +44,8 @@ double compute_dt_imex_1d(
 
 void step_euler_imex_1d(
     double* rho, double* e, double* u,
-    const double* dx, std::size_t nx, double dt, double gamma, bool periodic
+    const double* dx, std::size_t nx, double dt, double gamma, bool periodic,
+    double* max_cfl_ratio = nullptr
 );
 
 std::size_t run_euler_imex_1d(
@@ -62,7 +63,8 @@ double compute_dt_imex_2d(
 void step_euler_imex_2d(
     double* rho, double* e, double* ux, double* uy,
     const double* dx, const double* dy, std::size_t nx, std::size_t ny,
-    double dt, double gamma, bool periodic
+    double dt, double gamma, bool periodic,
+    double* max_cfl_ratio = nullptr
 );
 
 std::size_t run_euler_imex_2d(

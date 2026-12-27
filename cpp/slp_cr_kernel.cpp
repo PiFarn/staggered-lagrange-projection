@@ -74,15 +74,12 @@ void step_euler_cr_2d(
         const double p = gm1 * r * ei;
         const double cs = std::sqrt(gamma * p / r);
 
-        double uxm = 0.0, uym = 0.0;
+        double u2_sum = 0.0;
         for (int k = 0; k < 3; ++k) {
             const int32_t f = cell_edges[3 * c + k];
-            uxm += ux[f];
-            uym += uy[f];
+            u2_sum += ux[f] * ux[f] + uy[f] * uy[f];
         }
-        uxm /= 3.0;
-        uym /= 3.0;
-        const double ecin = 0.5 * (uxm * uxm + uym * uym);
+        const double ecin = (1.0 / 6.0) * u2_sum;
 
         rho_old[c] = r;
         eint_old[c] = ei;
@@ -293,15 +290,12 @@ void step_euler_cr_2d(
         }
         const double etot_new = (rhoe_tild[c] * Jr[c] + (dt / cell_area[c]) * bal_e) / rho[c];
 
-        double uxm_new = 0.0, uym_new = 0.0;
+        double u2_sum = 0.0;
         for (int k = 0; k < 3; ++k) {
             const int32_t f = cell_edges[3 * c + k];
-            uxm_new += ux[f];
-            uym_new += uy[f];
+            u2_sum += ux[f] * ux[f] + uy[f] * uy[f];
         }
-        uxm_new /= 3.0;
-        uym_new /= 3.0;
-        const double ecin_new = 0.5 * (uxm_new * uxm_new + uym_new * uym_new);
+        const double ecin_new = (1.0 / 6.0) * u2_sum;
 
         const double eint_cand = etot_new - ecin_new;
         if (eint_cand <= 1e-8) {
@@ -358,4 +352,305 @@ std::size_t run_euler_cr_2d(
     return n_steps;
 }
 
+
+double compute_dt_imex_cr_2d(
+    const double* __restrict__ rho,
+    const double* __restrict__ e,
+    const double* __restrict__ ux,
+    const double* __restrict__ uy,
+    const double* __restrict__ cell_area,
+    const double* __restrict__ edge_length,
+    const double* __restrict__ edge_normal,
+    const int32_t* __restrict__ cell_edges,
+    std::size_t n_cells,
+    double gamma,
+    double cfl
+) {
+    (void)rho; (void)e; (void)gamma;
+    std::vector<double> cell_dt(n_cells, 1.0);
+    #pragma omp parallel for schedule(static) if(n_cells >= 5000)
+    for (std::size_t c = 0; c < n_cells; ++c) {
+        double sum_flux = 0.0, perim = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const int32_t f = cell_edges[3 * c + k];
+            const double vn = std::abs(ux[f] * edge_normal[2 * f] + uy[f] * edge_normal[2 * f + 1]);
+            sum_flux += edge_length[f] * vn;
+            perim += edge_length[f];
+        }
+        cell_dt[c] = cell_area[c] / std::max(sum_flux, 1e-3 * perim);
+    }
+    return cfl * (*std::min_element(cell_dt.begin(), cell_dt.end()));
+}
+
+void step_euler_imex_cr_2d(
+    double* __restrict__ rho,
+    double* __restrict__ e,
+    double* __restrict__ ux,
+    double* __restrict__ uy,
+    const double* __restrict__ cell_area,
+    const double* __restrict__ dual_volume,
+    const double* __restrict__ edge_length,
+    const double* __restrict__ edge_normal,
+    const int32_t* __restrict__ edge_cells,
+    const int32_t* __restrict__ cell_edges,
+    const double* __restrict__ cell_edge_signs,
+    std::size_t n_cells,
+    std::size_t n_edges,
+    double dt,
+    double gamma,
+    double* max_cfl_ratio
+) {
+    const double gm1 = gamma - 1.0, whitham = 1.05;
+    std::vector<double> ro(n_cells), eo(n_cells), Pi(n_cells), a_cell(n_cells), asq(n_cells);
+    std::vector<double> uxo(ux, ux + n_edges), uyo(uy, uy + n_edges);
+
+    #pragma omp parallel for schedule(static) if(n_cells >= 5000)
+    for (std::size_t c = 0; c < n_cells; ++c) {
+        const double r = std::max(rho[c], 1e-8), ei = std::max(e[c], 1e-14);
+        const double p = std::max(gm1 * r * ei, 1e-14), cs = std::sqrt(gamma * p / r);
+        const double ak = whitham * r * cs;
+        ro[c] = r; eo[c] = ei; Pi[c] = p; a_cell[c] = ak; asq[c] = ak * ak;
+    }
+
+    // Half-dual cells |D_{K,sigma}| = |K| / 3 (Eq. 17)
+    std::vector<double> rf_o(n_edges), af(n_edges), g_edge(n_edges, 0.0);
+    #pragma omp parallel for schedule(static) if(n_edges >= 5000)
+    for (std::size_t f = 0; f < n_edges; ++f) {
+        const int32_t cL = edge_cells[2 * f], cR = edge_cells[2 * f + 1];
+        if (cR >= 0) {
+            const double dKL = cell_area[cL] / 3.0, dKR = cell_area[cR] / 3.0, dSig = dual_volume[f];
+            rf_o[f] = (dKL * ro[cL] + dKR * ro[cR]) / dSig;
+            af[f]   = (dKL * a_cell[cL] + dKR * a_cell[cR]) / dSig;
+            g_edge[f] = dt * edge_length[f] * (0.5 / af[f] + dt / (dSig * rf_o[f]));
+        } else {
+            rf_o[f] = ro[cL]; af[f] = a_cell[cL];
+        }
+    }
+
+    // Symmetrized linear system for relaxation pressure Pi_tild (Eq. 128)
+    std::vector<double> diag(n_cells), rhs(n_cells);
+    #pragma omp parallel for schedule(static) if(n_cells >= 5000)
+    for (std::size_t c = 0; c < n_cells; ++c) {
+        const double wd = (cell_area[c] * ro[c]) / asq[c];
+        double d_sum = wd, div0 = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const int32_t f = cell_edges[3 * c + k];
+            const double sgn = cell_edge_signs[3 * c + k];
+            const double vn0 = uxo[f] * edge_normal[2 * f] + uyo[f] * edge_normal[2 * f + 1];
+            if (edge_cells[2 * f + 1] >= 0) {
+                d_sum += g_edge[f];
+                div0 += sgn * edge_length[f] * vn0;
+            }
+        }
+        diag[c] = d_sum;
+        rhs[c] = wd * Pi[c] - dt * div0;
+    }
+
+    std::vector<double> Pit = Pi, r_cg(n_cells), z_cg(n_cells), p_cg(n_cells), Ap(n_cells);
+    auto apply_A = [&](const std::vector<double>& xin, std::vector<double>& yout) {
+        #pragma omp parallel for schedule(static) if(n_cells >= 5000)
+        for (std::size_t c = 0; c < n_cells; ++c) {
+            double val = diag[c] * xin[c];
+            for (int k = 0; k < 3; ++k) {
+                const int32_t f = cell_edges[3 * c + k];
+                const int32_t cR = edge_cells[2 * f + 1];
+                if (cR >= 0) {
+                    const int32_t c_nb = (edge_cells[2 * f] == static_cast<int32_t>(c)) ? cR : edge_cells[2 * f];
+                    val -= g_edge[f] * xin[c_nb];
+                }
+            }
+            yout[c] = val;
+        }
+    };
+    apply_A(Pit, Ap); double rz_old = 0.0, rhs_n2 = 0.0;
+    for (std::size_t c = 0; c < n_cells; ++c) { r_cg[c] = rhs[c] - Ap[c]; z_cg[c] = r_cg[c] / diag[c]; p_cg[c] = z_cg[c]; rz_old += r_cg[c] * z_cg[c]; rhs_n2 += rhs[c] * rhs[c]; }
+    const double tol2 = 1e-26 * std::max(rhs_n2, 1.0);
+    for (int it = 0; it < 1000; ++it) {
+        if (rz_old <= tol2) break;
+        apply_A(p_cg, Ap); double pAp = 0.0;
+        for (std::size_t c = 0; c < n_cells; ++c) pAp += p_cg[c] * Ap[c];
+        if (pAp <= 0.0) break;
+        const double alpha = rz_old / pAp; double rz_new = 0.0;
+        for (std::size_t c = 0; c < n_cells; ++c) { Pit[c] += alpha * p_cg[c]; r_cg[c] -= alpha * Ap[c]; z_cg[c] = r_cg[c] / diag[c]; rz_new += r_cg[c] * z_cg[c]; }
+        const double beta = rz_new / rz_old;
+        for (std::size_t c = 0; c < n_cells; ++c) p_cg[c] = z_cg[c] + beta * p_cg[c];
+        rz_old = rz_new;
+    }
+
+    // Acoustic velocities u_tild (Eq. 57b) and interface normal flux velocities u_star (Eq. 20b)
+    std::vector<double> uxt(n_edges), uyt(n_edges), un_star(n_edges);
+    #pragma omp parallel for schedule(static) if(n_edges >= 5000)
+    for (std::size_t f = 0; f < n_edges; ++f) {
+        const int32_t cL = edge_cells[2 * f], cR = edge_cells[2 * f + 1];
+        const double nx = edge_normal[2 * f], ny = edge_normal[2 * f + 1];
+        const double vn0 = uxo[f] * nx + uyo[f] * ny;
+        if (cR >= 0) {
+            const double dPi = Pit[cR] - Pit[cL];
+            const double du_n = -(dt * edge_length[f] / (dual_volume[f] * rf_o[f])) * dPi;
+            uxt[f] = uxo[f] + du_n * nx; uyt[f] = uyo[f] + du_n * ny;
+            un_star[f] = (vn0 + du_n) - (0.5 / af[f]) * dPi;
+        } else {
+            // Impermeability condition u.n = 0 on boundary faces (Eq. 13)
+            uxt[f] = uxo[f] - vn0 * nx; uyt[f] = uyo[f] - vn0 * ny;
+            un_star[f] = 0.0;
+        }
+    }
+
+    // Divergence, acoustic density, and acoustic internal energy with S_tild_K (Eqs. 57c & 61)
+    std::vector<double> Divu(n_cells), rt(n_cells), et(n_cells);
+    #pragma omp parallel for schedule(static) if(n_cells >= 5000)
+    for (std::size_t c = 0; c < n_cells; ++c) {
+        const double vol = cell_area[c], dK = vol / 3.0;
+        double div_u = 0.0, S_tild = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const int32_t f = cell_edges[3 * c + k];
+            const double sgn = cell_edge_signs[3 * c + k];
+            div_u += sgn * edge_length[f] * un_star[f];
+            const int32_t cR = edge_cells[2 * f + 1];
+            const double dux = uxt[f] - uxo[f], duy = uyt[f] - uyo[f];
+            S_tild += (dK / dt) * 0.5 * ro[c] * (dux * dux + duy * duy);
+            if (cR >= 0) {
+                const int32_t c_nb = (edge_cells[2 * f] == static_cast<int32_t>(c)) ? cR : edge_cells[2 * f];
+                const double dPi = Pit[c_nb] - Pit[c];
+                S_tild += (dK / dual_volume[f]) * (0.5 / af[f]) * edge_length[f] * dPi * dPi;
+            }
+        }
+        div_u /= vol; Divu[c] = div_u;
+        rt[c] = ro[c] / std::max(1.0 + dt * div_u, 1e-8);
+        et[c] = eo[c] + (dt / (vol * ro[c])) * (S_tild - vol * Pit[c] * div_u);
+    }
+    std::vector<double> rft(n_edges), Fmass(n_edges, 0.0);
+    #pragma omp parallel for schedule(static) if(n_edges >= 5000)
+    for (std::size_t f = 0; f < n_edges; ++f) {
+        const int32_t cL = edge_cells[2 * f], cR = edge_cells[2 * f + 1];
+        if (cR >= 0) {
+            rft[f] = ((cell_area[cL] / 3.0) * rt[cL] + (cell_area[cR] / 3.0) * rt[cR]) / dual_volume[f];
+            Fmass[f] = edge_length[f] * un_star[f] * ((un_star[f] > 0.0) ? rt[cL] : rt[cR]);
+        } else {
+            rft[f] = rt[cL];
+        }
+    }
+
+    std::vector<double> rho_new(n_cells);
+    #pragma omp parallel for schedule(static) if(n_cells >= 5000)
+    for (std::size_t c = 0; c < n_cells; ++c) {
+        double bm = 0.0;
+        for (int k = 0; k < 3; ++k) bm -= cell_edge_signs[3 * c + k] * Fmass[cell_edges[3 * c + k]];
+        rho_new[c] = std::max(ro[c] + (dt / cell_area[c]) * bm, 1e-12);
+        rho[c] = rho_new[c];
+    }
+
+    // Dual fluxes F_{sigma,eps} = (F_out[j] - F_out[i]) / 3 (Table 5, Appendix A.2)
+    std::vector<double> bal_ux(n_edges, 0.0), bal_uy(n_edges, 0.0), f_pos_dual(n_edges, 0.0);
+    std::vector<double> cell_f_ij(3 * n_cells), cell_ux_up(3 * n_cells), cell_uy_up(3 * n_cells);
+    const int pairs[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+
+    for (std::size_t c = 0; c < n_cells; ++c) {
+        int32_t fl[3]; double F_out[3];
+        for (int k = 0; k < 3; ++k) {
+            fl[k] = cell_edges[3 * c + k];
+            F_out[k] = cell_edge_signs[3 * c + k] * Fmass[fl[k]];
+        }
+        for (int p = 0; p < 3; ++p) {
+            const int i = pairs[p][0], j = pairs[p][1];
+            const double f_ij = (F_out[j] - F_out[i]) / 3.0;
+            const int32_t fi = fl[i], fj = fl[j];
+            const double ux_up = (f_ij >= 0.0) ? uxt[fi] : uxt[fj];
+            const double uy_up = (f_ij >= 0.0) ? uyt[fi] : uyt[fj];
+            cell_f_ij[3 * c + p] = f_ij; cell_ux_up[3 * c + p] = ux_up; cell_uy_up[3 * c + p] = uy_up;
+            bal_ux[fi] += f_ij * ux_up; bal_uy[fi] += f_ij * uy_up;
+            bal_ux[fj] -= f_ij * ux_up; bal_uy[fj] -= f_ij * uy_up;
+            if (f_ij > 0.0) f_pos_dual[fi] += f_ij; else f_pos_dual[fj] -= f_ij;
+        }
+    }
+
+    double local_cfl_max = 0.0;
+    #pragma omp parallel for reduction(max:local_cfl_max) schedule(static) if(n_edges >= 5000)
+    for (std::size_t f = 0; f < n_edges; ++f) {
+        const int32_t cL = edge_cells[2 * f], cR = edge_cells[2 * f + 1];
+        if (cR < 0) { ux[f] = uxt[f]; uy[f] = uyt[f]; continue; }
+        const double dKL = cell_area[cL] / 3.0, dKR = cell_area[cR] / 3.0, dSig = dual_volume[f];
+        local_cfl_max = std::max(local_cfl_max, (dt * f_pos_dual[f]) / (dSig * rf_o[f]));
+        const double rho_div_D = dKL * rt[cL] * Divu[cL] + dKR * rt[cR] * Divu[cR];
+        const double rfn = std::max((dKL * rho_new[cL] + dKR * rho_new[cR]) / dSig, 1e-12);
+        ux[f] = (dSig * rft[f] * uxt[f] - dt * bal_ux[f] + dt * uxt[f] * rho_div_D) / (dSig * rfn);
+        uy[f] = (dSig * rft[f] * uyt[f] - dt * bal_uy[f] + dt * uyt[f] * rho_div_D) / (dSig * rfn);
+    }
+
+    // Internal energy fluxes (Eq. 62) and kinetic dissipation source S_K^{n+1} (Eq. 66, alpha=1)
+    std::vector<double> rhoe_int_t(n_cells), Fe_int(n_edges, 0.0);
+    for (std::size_t c = 0; c < n_cells; ++c) rhoe_int_t[c] = rt[c] * et[c];
+    #pragma omp parallel for schedule(static) if(n_edges >= 5000)
+    for (std::size_t f = 0; f < n_edges; ++f) {
+        const int32_t cL = edge_cells[2 * f], cR = edge_cells[2 * f + 1];
+        if (cR >= 0) Fe_int[f] = edge_length[f] * un_star[f] * ((un_star[f] > 0.0) ? rhoe_int_t[cL] : rhoe_int_t[cR]);
+    }
+
+    #pragma omp parallel for reduction(max:local_cfl_max) schedule(static) if(n_cells >= 5000)
+    for (std::size_t c = 0; c < n_cells; ++c) {
+        const double vol = cell_area[c], dK = vol / 3.0;
+        double be = 0.0, u_in = 0.0, S_kin_K = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const int32_t f = cell_edges[3 * c + k];
+            const double sgn = cell_edge_signs[3 * c + k];
+            be -= sgn * Fe_int[f];
+            u_in += edge_length[f] * std::max(-sgn * un_star[f], 0.0);
+            const double dux = ux[f] - uxt[f], duy = uy[f] - uyt[f];
+            S_kin_K += (dK / dt) * 0.5 * ro[c] * (dux * dux + duy * duy);
+        }
+        for (int p = 0; p < 3; ++p) {
+            const int i = pairs[p][0], j = pairs[p][1];
+            const int32_t fi = cell_edges[3 * c + i], fj = cell_edges[3 * c + j];
+            const double f_ij = cell_f_ij[3 * c + p], ux_up = cell_ux_up[3 * c + p], uy_up = cell_uy_up[3 * c + p];
+            const double duxi = ux[fi] - ux_up, duyi = uy[fi] - uy_up;
+            const double duxj = ux[fj] - ux_up, duyj = uy[fj] - uy_up;
+            S_kin_K -= 0.5 * f_ij * (duxi * duxi + duyi * duyi) - 0.5 * f_ij * (duxj * duxj + duyj * duyj);
+        }
+        local_cfl_max = std::max(local_cfl_max, (dt * u_in) / vol);
+        const double rhoe_new = rhoe_int_t[c] * (1.0 + dt * Divu[c]) + (dt / vol) * (be + S_kin_K);
+        e[c] = std::max(rhoe_new / rho_new[c], 1e-14);
+    }
+    if (max_cfl_ratio != nullptr) *max_cfl_ratio = local_cfl_max;
+}
+
+std::size_t run_euler_imex_cr_2d(
+    double* __restrict__ rho,
+    double* __restrict__ e,
+    double* __restrict__ ux,
+    double* __restrict__ uy,
+    const double* __restrict__ cell_area,
+    const double* __restrict__ dual_volume,
+    const double* __restrict__ edge_length,
+    const double* __restrict__ edge_normal,
+    const int32_t* __restrict__ edge_cells,
+    const int32_t* __restrict__ cell_edges,
+    const double* __restrict__ cell_edge_signs,
+    std::size_t n_cells,
+    std::size_t n_edges,
+    double t_end,
+    double gamma,
+    double cfl
+) {
+    std::vector<double> r_bak(n_cells), e_bak(n_cells), ux_bak(n_edges), uy_bak(n_edges);
+    double t = 0.0; std::size_t n_steps = 0;
+    while (t < t_end - 1e-15) {
+        if (n_steps >= 50000) throw std::runtime_error("IMEX CR-2D solver exceeded max_steps.");
+        double dt = compute_dt_imex_cr_2d(rho, e, ux, uy, cell_area, edge_length, edge_normal, cell_edges, n_cells, gamma, cfl);
+        if (!(dt > 1e-12)) throw std::runtime_error("IMEX CR-2D solver stopped: dt collapsed.");
+        if (t + dt > t_end) dt = t_end - t;
+        std::copy(rho, rho + n_cells, r_bak.begin()); std::copy(e, e + n_cells, e_bak.begin());
+        std::copy(ux, ux + n_edges, ux_bak.begin()); std::copy(uy, uy + n_edges, uy_bak.begin());
+        while (true) {
+            double cfl_used = 0.0;
+            step_euler_imex_cr_2d(rho, e, ux, uy, cell_area, dual_volume, edge_length, edge_normal, edge_cells, cell_edges, cell_edge_signs, n_cells, n_edges, dt, gamma, &cfl_used);
+            if (cfl_used <= 1.0) break;
+            dt *= 0.5;
+            if (!(dt > 1e-12)) throw std::runtime_error("IMEX CR-2D CFL halving collapsed.");
+            std::copy(r_bak.begin(), r_bak.end(), rho); std::copy(e_bak.begin(), e_bak.end(), e);
+            std::copy(ux_bak.begin(), ux_bak.end(), ux); std::copy(uy_bak.begin(), uy_bak.end(), uy);
+        }
+        t += dt; ++n_steps;
+    }
+    return n_steps;
+}
 } // namespace slp

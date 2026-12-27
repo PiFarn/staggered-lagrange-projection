@@ -2,7 +2,7 @@ import argparse
 import time
 import numpy as np
 import matplotlib.pyplot as plt
-from slp_solver import StaggeredMesh2D, IdealGasEOS, StaggeredEulerSolver2D
+from slp_solver import StaggeredMesh2D, IdealGasEOS, StaggeredEulerSolver2D, StaggeredEulerIMEXSolver2D
 
 def main():
     parser = argparse.ArgumentParser(description="2D Kelvin-Helmholtz Instability (Periodic).")
@@ -11,11 +11,13 @@ def main():
     parser.add_argument("--cfl", type=float, default=0.45)
     parser.add_argument("--tmax", type=float, default=1.5)
     parser.add_argument("--no-show", action="store_true")
+    parser.add_argument("--imex", action="store_true")
     args = parser.parse_args()
 
     mesh = StaggeredMesh2D(nx=args.nx, ny=args.ny, xmin=0.0, xmax=1.0, ymin=0.0, ymax=1.0)
     eos = IdealGasEOS(gamma=1.4)
-    solver = StaggeredEulerSolver2D(mesh, eos, cfl=args.cfl, bc_type="periodic")
+    SolverCls = StaggeredEulerIMEXSolver2D if args.imex else StaggeredEulerSolver2D
+    solver = SolverCls(mesh, eos, cfl=args.cfl, bc_type="periodic")
 
     X, Y = mesh.X_cell, mesh.Y_cell
     in_band = (Y > 0.25) & (Y < 0.75)

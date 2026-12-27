@@ -14,8 +14,8 @@ High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interf
   * Implicit acoustic pressure step solved for $\Pi^{\sharp}$ (exact **Thomas / Sherman-Morrison** tridiagonal solver in 1D; OpenMP-parallel **Jacobi-Preconditioned Conjugate Gradient** in 2D and 3D).
   * Time step governed solely by the material velocity $\vert{}\mathbf{u}\vert{}$, independent of the acoustic sound speed $c$ in the low-Mach limit ($M \ll 1$).
 * **2D & 3D Unstructured Solvers (Crouzeix-Raviart $\mathbb{P}_1^{\text{nc}} \times \mathbb{P}_0$)**:
-  * **2D Triangular (`TriangularMesh2D`, `StaggeredEulerSolverCR2D`)**: cell-centered density and internal energy on triangles, edge-centered velocities.
-  * **3D Tetrahedral (`TetrahedralMesh3D`, `StaggeredEulerSolverCR3D`)**: cell-centered scalars on tetrahedra, face-centered velocities on distorted 3D tetrahedral meshes.
+  * **2D Triangular (`TriangularMesh2D`, `StaggeredEulerSolverCR2D, StaggeredEulerIMEXSolverCR2D`)**: cell-centered density and internal energy on triangles, edge-centered velocities.
+  * **3D Tetrahedral (`TetrahedralMesh3D`, `StaggeredEulerSolverCR3D, StaggeredEulerIMEXSolverCR3D`)**: cell-centered scalars on tetrahedra, face-centered velocities on distorted 3D tetrahedral meshes.
 
 ---
 
@@ -45,9 +45,9 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ### 5. 2D Fluid Dynamics Animations (Cartesian & Unstructured)
 
-| Kelvin-Helmholtz Instability (180×180) | Gresho Vortex (100×100) | Unstructured CR Shock-Bubble (80×80) |
-| :---: | :---: | :---: |
-| ![2D Kelvin-Helmholtz](results/2d/anim_khi_180x180.gif) | ![2D Gresho Vortex](results/2d/anim_gresho_100x100.gif) | ![2D CR Shock-Bubble](results/2d/anim_shock_bubble_cr_80x80.gif) |
+| Kelvin-Helmholtz Instability (180×180) | Gresho Vortex (100×100) | 2D Riemann Case 3 (180×180) | Unstructured CR Shock-Bubble (80×80) |
+| :---: | :---: | :---: | :---: |
+| ![2D Kelvin-Helmholtz](results/2d/anim_khi_180x180.gif) | ![2D Gresho Vortex](results/2d/anim_gresho_100x100.gif) | ![2D Riemann Case 3](results/2d/animated_2d/anim_case3_180x180.gif) | ![2D CR Shock-Bubble](results/2d/anim_shock_bubble_cr_80x80.gif) |
 
 ---
 

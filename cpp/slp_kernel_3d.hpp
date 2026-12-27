@@ -41,7 +41,8 @@ void step_euler_imex_3d(
     double* ux, double* uy, double* uz,
     const double* dx, const double* dy, const double* dz,
     std::size_t nx, std::size_t ny, std::size_t nz,
-    double dt, double gamma, bool periodic
+    double dt, double gamma, bool periodic,
+    double* max_cfl_ratio = nullptr
 );
 
 std::size_t run_euler_imex_3d(

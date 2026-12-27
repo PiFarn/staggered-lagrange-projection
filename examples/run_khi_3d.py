@@ -2,7 +2,7 @@ import os
 import time
 import numpy as np
 import pyvista as pv
-from slp_solver import StaggeredMesh3D, IdealGasEOS, StaggeredEulerSolver3D
+from slp_solver import StaggeredMesh3D, IdealGasEOS, StaggeredEulerSolver3D, StaggeredEulerIMEXSolver3D
 
 pv.OFF_SCREEN = True
 
@@ -12,7 +12,7 @@ def main():
     gamma = 1.4
     eos = IdealGasEOS(gamma=gamma)
     mesh = StaggeredMesh3D(nx=nx, ny=ny, nz=nz, xmin=0.0, xmax=1.0, ymin=0.0, ymax=1.0, zmin=0.0, zmax=1.0)
-    solver = StaggeredEulerSolver3D(mesh, eos, cfl=0.45, bc_type="periodic")
+    solver = StaggeredEulerIMEXSolver3D(mesh, eos, cfl=0.45, bc_type="periodic")
 
     in_band = (mesh.Y_cell > 0.25) & (mesh.Y_cell < 0.75)
     rho = np.where(in_band, 2.0, 1.0)

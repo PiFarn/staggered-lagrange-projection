@@ -7,48 +7,45 @@ from slp_solver import StaggeredMesh3D, IdealGasEOS, StaggeredEulerSolver3D
 
 def save_sedov_3d_perspective(mesh, rho, n, tmax):
     from skimage.measure import marching_cubes
-    fig = plt.figure(figsize=(9, 8))
+    fig = plt.figure(figsize=(9.5, 8.5))
     ax = fig.add_subplot(111, projection="3d")
+    ax.computed_zorder = False
     mid = n // 2
     vmin, vmax = 0.08, float(np.percentile(rho, 99.5))
     norm = plt.Normalize(vmin=vmin, vmax=vmax)
     cmap = plt.cm.inferno
 
-    # 1. Three orthogonal cutaway planes intersecting at (0,0,0) with full interior gradient
-    # Plane z = 0 (excluding front-right octant x>0, y<0)
+    # 1. Back half-planes behind the shock shell (zorder=1)
     X_xy, Y_xy = np.meshgrid(mesh.x_cell, mesh.y_cell)
-    Z_xy = np.zeros_like(X_xy)
     c_xy = cmap(norm(rho[mid, :, :]))
     c_xy[:mid, mid:, 3] = 0.0
-    ax.plot_surface(X_xy, Y_xy, Z_xy, facecolors=c_xy, shade=False, rstride=1, cstride=1, antialiased=True)
+    ax.plot_surface(X_xy, Y_xy, np.zeros_like(X_xy), facecolors=c_xy, shade=False, rstride=1, cstride=1, zorder=1)
 
-    # Plane y = 0 (upper & lower, excluding front-right octant x>0, z>0)
     X_xz, Z_xz = np.meshgrid(mesh.x_cell, mesh.z_cell)
-    Y_xz = np.zeros_like(X_xz)
     c_xz = cmap(norm(rho[:, mid, :]))
     c_xz[mid:, mid:, 3] = 0.0
-    ax.plot_surface(X_xz, Y_xz, Z_xz, facecolors=c_xz, shade=False, rstride=1, cstride=1, antialiased=True)
+    ax.plot_surface(X_xz, np.zeros_like(X_xz), Z_xz, facecolors=c_xz, shade=False, rstride=1, cstride=1, zorder=2)
 
-    # Plane x = 0 (excluding front-right octant y<0, z>0)
     Y_yz, Z_yz = np.meshgrid(mesh.y_cell, mesh.z_cell)
-    X_yz = np.zeros_like(Y_yz)
     c_yz = cmap(norm(rho[:, :, mid]))
     c_yz[mid:, :mid, 3] = 0.0
-    ax.plot_surface(X_yz, Y_yz, Z_yz, facecolors=c_yz, shade=False, rstride=1, cstride=1, antialiased=True)
+    ax.plot_surface(np.zeros_like(Y_yz), Y_yz, Z_yz, facecolors=c_yz, shade=False, rstride=1, cstride=1, zorder=3)
 
-    # 2. Translucent smooth 3D shock shell (octant clipped)
-    rho_clip = rho.copy()
-    rho_clip[mid:, :mid, mid:] = 0.0
+    # 2. Open 3D spherical shock shell (triangles inside removed octant x>0, y<0, z>0 are culled)
     level = 1.0 + 0.42 * (float(np.max(rho)) - 1.0)
-    verts, faces, _, _ = marching_cubes(rho_clip, level=level, spacing=(mesh.dz[0], mesh.dy[0], mesh.dx[0]))
+    verts, faces, _, _ = marching_cubes(rho, level=level, spacing=(mesh.dz[0], mesh.dy[0], mesh.dx[0]))
     vx = mesh.x_cell[0] + verts[:, 2]
     vy = mesh.y_cell[0] + verts[:, 1]
     vz = mesh.z_cell[0] + verts[:, 0]
-    ax.plot_trisurf(vx, vy, faces, vz, color="#fcffa4", alpha=0.28, shade=True, linewidth=0.0)
+    tri_cx = np.mean(vx[faces], axis=1)
+    tri_cy = np.mean(vy[faces], axis=1)
+    tri_cz = np.mean(vz[faces], axis=1)
+    keep = ~((tri_cx > 0.0) & (tri_cy < 0.0) & (tri_cz > 0.0))
+    ax.plot_trisurf(vx, vy, faces[keep], vz, color="#fcffa4", alpha=0.32, shade=True, linewidth=0.0, zorder=5)
 
     mappable = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
     mappable.set_array([])
-    fig.colorbar(mappable, ax=ax, shrink=0.62, pad=0.08, label="Density ($\\rho$)")
+    fig.colorbar(mappable, ax=ax, shrink=0.62, pad=0.08, label=r"Density ($\rho$)")
 
     ticks = [-0.8, -0.4, 0.0, 0.4, 0.8]
     ax.set_xticks(ticks); ax.set_yticks(ticks); ax.set_zticks(ticks)
@@ -154,7 +151,7 @@ def main():
     plt.tight_layout()
     anim = animation.FuncAnimation(fig_a, update, frames=len(slices_xy), interval=70, blit=False)
     out_gif = f"anim_sedov_3d_{n}x{n}x{n}.gif"
-    anim.save(out_gif, writer=animation.PillowWriter(fps=15))
+    anim.save(out_gif, writer=animation.PillowWriter(fps=8))
     plt.close(fig_a)
     print(f"Saved 3D animation to {out_gif}")
 
