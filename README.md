@@ -33,9 +33,9 @@ Local mesh clustering around the contact discontinuity and shock front at equal 
 
 ### 3. 3D Cartesian Simulations (Spherical Sedov Blast & Taylor-Green Vortex)
 
-| 3D Spherical Sedov Blast | 3D Shock Propagation | 3D Taylor-Green Vortex |
-| :---: | :---: | :---: |
-| ![3D Sedov Volumetric](results/3d/sedov_3d_volumetric_64x64x64.png) | ![3D Sedov Animation](results/3d/anim_sedov_3d_64x64x64.gif) | ![3D Taylor-Green Vortex](results/3d/tgv_3d_volumetric_64x64x64.png) |
+| 3D Spherical Sedov Blast (VTK) | 3D Taylor-Green Vortex (VTK) |
+| :---: | :---: |
+| ![3D Sedov Volumetric](results/3d/sedov_3d_volumetric_64x64x64.png) | ![3D Taylor-Green Vortex](results/3d/tgv_3d_volumetric_64x64x64.png) |
 
 ### 4. Unstructured 2D Triangular & 3D Tetrahedral Crouzeix-Raviart Meshes
 

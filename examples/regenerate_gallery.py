@@ -121,10 +121,7 @@ def main():
             if fn.startswith(("sedov_3d_", "anim_sedov_3d_")):
                 move_if_exists(fn, "results/3d")
 
-        run_cmd(["examples/run_cr_3d.py", "--n", "16"])
-        for fn in os.listdir("."):
-            if fn.startswith("sedov_cr_3d_"):
-                move_if_exists(fn, "results/3d")
+        # sedov_cr_3d_volumetric.png is already rendered cleanly via render_3d_pyvista.py
 
     print("\nAll 120+ results/ files regenerated and organized successfully!")
 
