@@ -650,6 +650,29 @@ double compute_dt_imex_3d(
     return (dtm < 1e29) ? (cfl * dtm) : 0.0;
 }
 
+namespace {
+struct Imex3DWorkspace {
+    std::vector<double> dxf, dyf, dzf, ro, eo, Pi, a_cell, asq, uxo, uyo, uzo;
+    std::vector<double> rfxo, afx, rfyo, afy, rfzo, afz, diag, cxL, cxR, cyB, cyT, czD, czU, rhs;
+    std::vector<double> Pit, r_cg, z_cg, p_cg, Ap, uxt, ux_star, uyt, uy_star, uzt, uz_star;
+    std::vector<double> Divu, rt, et, rfxt, rfyt, rfzt, Fmx, Fmy, Fmz, rho_new;
+    std::vector<double> S_kin_xL, S_kin_xR, S_kin_yB, S_kin_yT, S_kin_zD, S_kin_zU, rhoe_int_t, Fex, Fey, Fez;
+
+    void prepare(std::size_t nx, std::size_t ny, std::size_t nz) {
+        const std::size_t nc = nz * ny * nx, nfx = nz * ny * (nx + 1), nfy = nz * (ny + 1) * nx, nfz = (nz + 1) * ny * nx;
+        dxf.resize(nx + 1); dyf.resize(ny + 1); dzf.resize(nz + 1);
+        for (auto* v : {&ro, &eo, &Pi, &a_cell, &asq, &diag, &rhs, &Pit, &r_cg, &z_cg, &p_cg, &Ap, &Divu, &rt, &et, &rho_new, &rhoe_int_t}) v->resize(nc);
+        cxL.assign(nc, 0.0); cxR.assign(nc, 0.0); cyB.assign(nc, 0.0); cyT.assign(nc, 0.0); czD.assign(nc, 0.0); czU.assign(nc, 0.0);
+        for (auto* v : {&uxo, &rfxo, &afx, &uxt, &ux_star, &rfxt, &Fmx, &Fex}) v->resize(nfx);
+        for (auto* v : {&uyo, &rfyo, &afy, &uyt, &uy_star, &rfyt, &Fmy, &Fey}) v->resize(nfy);
+        for (auto* v : {&uzo, &rfzo, &afz, &uzt, &uz_star, &rfzt, &Fmz, &Fez}) v->resize(nfz);
+        S_kin_xL.assign(nfx, 0.0); S_kin_xR.assign(nfx, 0.0);
+        S_kin_yB.assign(nfy, 0.0); S_kin_yT.assign(nfy, 0.0);
+        S_kin_zD.assign(nfz, 0.0); S_kin_zU.assign(nfz, 0.0);
+    }
+};
+} // namespace
+
 void step_euler_imex_3d(
     double* rho, double* e,
     double* ux, double* uy, double* uz,
@@ -660,7 +683,8 @@ void step_euler_imex_3d(
 ) {
     const double gm1 = gamma - 1.0, whitham = 1.05;
     const std::size_t nc = nz * ny * nx, nfx = nz * ny * (nx + 1), nfy = nz * (ny + 1) * nx, nfz = (nz + 1) * ny * nx;
-    std::vector<double> dxf(nx + 1), dyf(ny + 1), dzf(nz + 1);
+    static thread_local Imex3DWorkspace ws; ws.prepare(nx, ny, nz);
+    auto& dxf = ws.dxf; auto& dyf = ws.dyf; auto& dzf = ws.dzf;
     for (std::size_t i = 1; i < nx; ++i) dxf[i] = 0.5 * (dx[i - 1] + dx[i]);
     dxf[0] = periodic ? 0.5 * (dx[nx - 1] + dx[0]) : 0.5 * dx[0]; dxf[nx] = periodic ? dxf[0] : 0.5 * dx[nx - 1];
     for (std::size_t j = 1; j < ny; ++j) dyf[j] = 0.5 * (dy[j - 1] + dy[j]);
@@ -668,7 +692,9 @@ void step_euler_imex_3d(
     for (std::size_t k = 1; k < nz; ++k) dzf[k] = 0.5 * (dz[k - 1] + dz[k]);
     dzf[0] = periodic ? 0.5 * (dz[nz - 1] + dz[0]) : 0.5 * dz[0]; dzf[nz] = periodic ? dzf[0] : 0.5 * dz[nz - 1];
 
-    std::vector<double> ro(nc), eo(nc), Pi(nc), a_cell(nc), asq(nc), uxo(ux, ux + nfx), uyo(uy, uy + nfy), uzo(uz, uz + nfz);
+    auto& ro = ws.ro; auto& eo = ws.eo; auto& Pi = ws.Pi; auto& a_cell = ws.a_cell; auto& asq = ws.asq;
+    auto& uxo = ws.uxo; auto& uyo = ws.uyo; auto& uzo = ws.uzo;
+    std::copy(ux, ux + nfx, uxo.begin()); std::copy(uy, uy + nfy, uyo.begin()); std::copy(uz, uz + nfz, uzo.begin());
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {
         for (std::size_t j = 0; j < ny; ++j) {
@@ -681,7 +707,7 @@ void step_euler_imex_3d(
             }
         }
     }
-    std::vector<double> rfxo(nfx), afx(nfx), rfyo(nfy), afy(nfy), rfzo(nfz), afz(nfz);
+    auto& rfxo = ws.rfxo; auto& afx = ws.afx; auto& rfyo = ws.rfyo; auto& afy = ws.afy; auto& rfzo = ws.rfzo; auto& afz = ws.afz;
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {
         for (std::size_t j = 0; j < ny; ++j) {
@@ -724,7 +750,7 @@ void step_euler_imex_3d(
             else { rfzo[f0] = ro[c0]; afz[f0] = a_cell[c0]; rfzo[fnz] = ro[cU]; afz[fnz] = a_cell[cU]; }
         }
     }
-    std::vector<double> diag(nc), cxL(nc, 0.0), cxR(nc, 0.0), cyB(nc, 0.0), cyT(nc, 0.0), czD(nc, 0.0), czU(nc, 0.0), rhs(nc);
+    auto& diag = ws.diag; auto& cxL = ws.cxL; auto& cxR = ws.cxR; auto& cyB = ws.cyB; auto& cyT = ws.cyT; auto& czD = ws.czD; auto& czU = ws.czU; auto& rhs = ws.rhs;
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {
         const double dzk = dz[k];
@@ -748,7 +774,7 @@ void step_euler_imex_3d(
             }
         }
     }
-    std::vector<double> Pit = Pi, r_cg(nc), z_cg(nc), p_cg(nc), Ap(nc);
+    auto& Pit = ws.Pit; Pit = Pi; auto& r_cg = ws.r_cg; auto& z_cg = ws.z_cg; auto& p_cg = ws.p_cg; auto& Ap = ws.Ap;
     auto apply_A = [&](const std::vector<double>& xin, std::vector<double>& yout) {
         #pragma omp parallel for schedule(static) if(nz >= 8)
         for (std::size_t k = 0; k < nz; ++k) {
@@ -783,7 +809,7 @@ void step_euler_imex_3d(
         for (std::size_t c = 0; c < nc; ++c) p_cg[c] = z_cg[c] + beta * p_cg[c];
         rz_old = rz_new;
     }
-    std::vector<double> uxt(nfx), ux_star(nfx), uyt(nfy), uy_star(nfy), uzt(nfz), uz_star(nfz);
+    auto& uxt = ws.uxt; auto& ux_star = ws.ux_star; auto& uyt = ws.uyt; auto& uy_star = ws.uy_star; auto& uzt = ws.uzt; auto& uz_star = ws.uz_star;
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {
         for (std::size_t j = 0; j < ny; ++j) {
@@ -823,7 +849,7 @@ void step_euler_imex_3d(
             else { uzt[f0] = uzo[f0]; uz_star[f0] = uzo[f0]; uzt[fnz] = uzo[fnz]; uz_star[fnz] = uzo[fnz]; }
         }
     }
-    std::vector<double> Divu(nc), rt(nc), et(nc);
+    auto& Divu = ws.Divu; auto& rt = ws.rt; auto& et = ws.et;
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {
         const double dzk = dz[k];
@@ -847,7 +873,7 @@ void step_euler_imex_3d(
             }
         }
     }
-    std::vector<double> rfxt(nfx), rfyt(nfy), rfzt(nfz), Fmx(nfx), Fmy(nfy), Fmz(nfz);
+    auto& rfxt = ws.rfxt; auto& rfyt = ws.rfyt; auto& rfzt = ws.rfzt; auto& Fmx = ws.Fmx; auto& Fmy = ws.Fmy; auto& Fmz = ws.Fmz;
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {
         const double dzk = dz[k];
@@ -894,7 +920,7 @@ void step_euler_imex_3d(
             else { rfzt[f0] = rt[c0]; Fmz[f0] = dxi * dyj * uz_star[f0] * rt[c0]; rfzt[fnz] = rt[cU]; Fmz[fnz] = dxi * dyj * uz_star[fnz] * rt[cU]; }
         }
     }
-    std::vector<double> rho_new(nc);
+    auto& rho_new = ws.rho_new;
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {
         const double dzk = dz[k];
@@ -907,7 +933,7 @@ void step_euler_imex_3d(
             }
         }
     }
-    std::vector<double> S_kin_xL(nfx, 0.0), S_kin_xR(nfx, 0.0), S_kin_yB(nfy, 0.0), S_kin_yT(nfy, 0.0), S_kin_zD(nfz, 0.0), S_kin_zU(nfz, 0.0);
+    auto& S_kin_xL = ws.S_kin_xL; auto& S_kin_xR = ws.S_kin_xR; auto& S_kin_yB = ws.S_kin_yB; auto& S_kin_yT = ws.S_kin_yT; auto& S_kin_zD = ws.S_kin_zD; auto& S_kin_zU = ws.S_kin_zU;
     double local_cfl_max = 0.0;
     const std::size_t isx = periodic ? 0 : 1;
     #pragma omp parallel for reduction(max:local_cfl_max) schedule(static) if(nz >= 8)
@@ -1008,7 +1034,7 @@ void step_euler_imex_3d(
             else { uz[ifz(0, j, i, ny, nx)] = uzt[ifz(0, j, i, ny, nx)]; uz[ifz(nz, j, i, ny, nx)] = uzt[ifz(nz, j, i, ny, nx)]; }
         }
     }
-    std::vector<double> rhoe_int_t(nc), Fex(nfx), Fey(nfy), Fez(nfz);
+    auto& rhoe_int_t = ws.rhoe_int_t; auto& Fex = ws.Fex; auto& Fey = ws.Fey; auto& Fez = ws.Fez;
     for (std::size_t c = 0; c < nc; ++c) rhoe_int_t[c] = rt[c] * et[c];
     #pragma omp parallel for schedule(static) if(nz >= 8)
     for (std::size_t k = 0; k < nz; ++k) {

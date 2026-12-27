@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
     add_compile_options(/O2)
 else()
-    add_compile_options(-O3 -march=native -Wall -Wextra)
+    add_compile_options(-O3 -march=native -fno-math-errno -fno-trapping-math -fassociative-math -Wall -Wextra)
 endif()
 
 find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
@@ -23,6 +23,7 @@ pybind11_add_module(_slp_core
 )
 
 target_include_directories(_slp_core PRIVATE cpp)
+set_property(TARGET _slp_core PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 
 if(OpenMP_CXX_FOUND)
     target_link_libraries(_slp_core PRIVATE OpenMP::OpenMP_CXX)

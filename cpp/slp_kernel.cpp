@@ -711,6 +711,27 @@ double compute_dt_imex_2d(
     return (dtm < 1e29) ? (cfl * dtm) : 0.0;
 }
 
+namespace {
+struct Imex2DWorkspace {
+    std::vector<double> dxf, dyf, ro, eo, Pi, a_cell, asq, uxo, uyo;
+    std::vector<double> rfxo, afx, rfyo, afy, diag, cx_L, cx_R, cy_B, cy_T, rhs;
+    std::vector<double> Pit, r_cg, z_cg, p_cg, Ap, uxt, ux_star, uyt, uy_star;
+    std::vector<double> Divu, rt, et, rfxt, rfyt, Fmx, Fmy, rho_new;
+    std::vector<double> S_kin_xL, S_kin_xR, S_kin_yB, S_kin_yT, rhoe_int_t, Fe_int_x, Fe_int_y;
+
+    void prepare(std::size_t nx, std::size_t ny) {
+        const std::size_t nc = nx * ny, nfx = ny * (nx + 1), nfy = (ny + 1) * nx;
+        dxf.resize(nx + 1); dyf.resize(ny + 1);
+        for (auto* v : {&ro, &eo, &Pi, &a_cell, &asq, &diag, &rhs, &Pit, &r_cg, &z_cg, &p_cg, &Ap, &Divu, &rt, &et, &rho_new, &rhoe_int_t}) v->resize(nc);
+        cx_L.assign(nc, 0.0); cx_R.assign(nc, 0.0); cy_B.assign(nc, 0.0); cy_T.assign(nc, 0.0);
+        for (auto* v : {&uxo, &rfxo, &afx, &uxt, &ux_star, &rfxt, &Fmx, &Fe_int_x}) v->resize(nfx);
+        for (auto* v : {&uyo, &rfyo, &afy, &uyt, &uy_star, &rfyt, &Fmy, &Fe_int_y}) v->resize(nfy);
+        S_kin_xL.assign(nfx, 0.0); S_kin_xR.assign(nfx, 0.0);
+        S_kin_yB.assign(nfy, 0.0); S_kin_yT.assign(nfy, 0.0);
+    }
+};
+} // namespace
+
 void step_euler_imex_2d(
     double* rho, double* e, double* ux, double* uy,
     const double* dx, const double* dy, std::size_t nx, std::size_t ny,
@@ -718,13 +739,16 @@ void step_euler_imex_2d(
 ) {
     const double gm1 = gamma - 1.0, whitham = 1.05;
     const std::size_t nc = nx * ny, nfx = ny * (nx + 1), nfy = (ny + 1) * nx;
-    std::vector<double> dxf(nx + 1), dyf(ny + 1);
+    static thread_local Imex2DWorkspace ws; ws.prepare(nx, ny);
+    auto& dxf = ws.dxf; auto& dyf = ws.dyf;
     for (std::size_t i = 1; i < nx; ++i) dxf[i] = 0.5 * (dx[i - 1] + dx[i]);
     dxf[0] = periodic ? 0.5 * (dx[nx - 1] + dx[0]) : 0.5 * dx[0]; dxf[nx] = periodic ? dxf[0] : 0.5 * dx[nx - 1];
     for (std::size_t j = 1; j < ny; ++j) dyf[j] = 0.5 * (dy[j - 1] + dy[j]);
     dyf[0] = periodic ? 0.5 * (dy[ny - 1] + dy[0]) : 0.5 * dy[0]; dyf[ny] = periodic ? dyf[0] : 0.5 * dy[ny - 1];
 
-    std::vector<double> ro(nc), eo(nc), Pi(nc), a_cell(nc), asq(nc), uxo(ux, ux + nfx), uyo(uy, uy + nfy);
+    auto& ro = ws.ro; auto& eo = ws.eo; auto& Pi = ws.Pi; auto& a_cell = ws.a_cell; auto& asq = ws.asq;
+    auto& uxo = ws.uxo; auto& uyo = ws.uyo;
+    std::copy(ux, ux + nfx, uxo.begin()); std::copy(uy, uy + nfy, uyo.begin());
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t j = 0; j < ny; ++j) {
         for (std::size_t i = 0; i < nx; ++i) {
@@ -735,7 +759,7 @@ void step_euler_imex_2d(
             ro[c] = r; eo[c] = ei; Pi[c] = p; a_cell[c] = ak; asq[c] = ak * ak;
         }
     }
-    std::vector<double> rfxo(nfx), afx(nfx), rfyo(nfy), afy(nfy);
+    auto& rfxo = ws.rfxo; auto& afx = ws.afx; auto& rfyo = ws.rfyo; auto& afy = ws.afy;
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t j = 0; j < ny; ++j) {
         for (std::size_t i = 1; i < nx; ++i) {
@@ -760,7 +784,7 @@ void step_euler_imex_2d(
         if (periodic) { rfyo[f0] = (0.5 * dy[ny - 1] * ro[cT] + 0.5 * dy[0] * ro[c0]) / dyf[0]; afy[f0] = (0.5 * dy[ny - 1] * a_cell[cT] + 0.5 * dy[0] * a_cell[c0]) / dyf[0]; rfyo[fny] = rfyo[f0]; afy[fny] = afy[f0]; }
         else { rfyo[f0] = ro[c0]; afy[f0] = a_cell[c0]; rfyo[fny] = ro[cT]; afy[fny] = a_cell[cT]; }
     }
-    std::vector<double> diag(nc), cx_L(nc, 0.0), cx_R(nc, 0.0), cy_B(nc, 0.0), cy_T(nc, 0.0), rhs(nc);
+    auto& diag = ws.diag; auto& cx_L = ws.cx_L; auto& cx_R = ws.cx_R; auto& cy_B = ws.cy_B; auto& cy_T = ws.cy_T; auto& rhs = ws.rhs;
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t j = 0; j < ny; ++j) {
         const double dyj = dy[j];
@@ -776,7 +800,7 @@ void step_euler_imex_2d(
             rhs[c] = w_diag * Pi[c] - dt * (dyj * (uxo[fR] - uxo[fL]) + dxi * (uyo[fT] - uyo[fB]));
         }
     }
-    std::vector<double> Pit = Pi, r_cg(nc), z_cg(nc), p_cg(nc), Ap(nc);
+    auto& Pit = ws.Pit; Pit = Pi; auto& r_cg = ws.r_cg; auto& z_cg = ws.z_cg; auto& p_cg = ws.p_cg; auto& Ap = ws.Ap;
     auto apply_A = [&](const std::vector<double>& x_in, std::vector<double>& y_out) {
         #pragma omp parallel for schedule(static) if(nc >= 10000)
         for (std::size_t j = 0; j < ny; ++j) {
@@ -806,7 +830,7 @@ void step_euler_imex_2d(
         for (std::size_t c = 0; c < nc; ++c) p_cg[c] = z_cg[c] + beta * p_cg[c];
         rz_old = rz_new;
     }
-std::vector<double> uxt(nfx), ux_star(nfx), uyt(nfy), uy_star(nfy);
+auto& uxt = ws.uxt; auto& ux_star = ws.ux_star; auto& uyt = ws.uyt; auto& uy_star = ws.uy_star;
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t j = 0; j < ny; ++j) {
         for (std::size_t i = 1; i < nx; ++i) {
@@ -829,7 +853,7 @@ std::vector<double> uxt(nfx), ux_star(nfx), uyt(nfy), uy_star(nfy);
         if (periodic) { const double dPi0 = Pit[c0] - Pit[cT]; uyt[f0] = uyo[f0] - (dt / (dyf[0] * rfyo[f0])) * dPi0; uy_star[f0] = uyt[f0] - (0.5 / afy[f0]) * dPi0; uyt[fny] = uyt[f0]; uy_star[fny] = uy_star[f0]; }
         else { uyt[f0] = uyo[f0]; uy_star[f0] = uyo[f0]; uyt[fny] = uyo[fny]; uy_star[fny] = uyo[fny]; }
     }
-    std::vector<double> Divu(nc), rt(nc), et(nc);
+    auto& Divu = ws.Divu; auto& rt = ws.rt; auto& et = ws.et;
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t j = 0; j < ny; ++j) {
         const double dyj = dy[j];
@@ -847,7 +871,7 @@ std::vector<double> uxt(nfx), ux_star(nfx), uyt(nfy), uy_star(nfy);
         }
     }
     // Dual intermediate densities (Eq. 28c) and primal mass fluxes (Eq. 28a)
-    std::vector<double> rfxt(nfx), rfyt(nfy), Fmx(nfx), Fmy(nfy);
+    auto& rfxt = ws.rfxt; auto& rfyt = ws.rfyt; auto& Fmx = ws.Fmx; auto& Fmy = ws.Fmy;
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t j = 0; j < ny; ++j) {
         const double dyj = dy[j];
@@ -887,7 +911,7 @@ std::vector<double> uxt(nfx), ux_star(nfx), uyt(nfy), uy_star(nfy);
     }
 
     // Conservative mass update (Eq. 35a)
-    std::vector<double> rho_new(nc);
+    auto& rho_new = ws.rho_new;
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t j = 0; j < ny; ++j) {
         const double dyj = dy[j];
@@ -900,7 +924,7 @@ std::vector<double> uxt(nfx), ux_star(nfx), uyt(nfy), uy_star(nfy);
     }
 
     // Momentum transport (Eq. 27b) and kinetic dissipation source S_{K,sigma}^{n+1} (Eqs. 66-67)
-    std::vector<double> S_kin_xL(nfx, 0.0), S_kin_xR(nfx, 0.0), S_kin_yB(nfy, 0.0), S_kin_yT(nfy, 0.0);
+    auto& S_kin_xL = ws.S_kin_xL; auto& S_kin_xR = ws.S_kin_xR; auto& S_kin_yB = ws.S_kin_yB; auto& S_kin_yT = ws.S_kin_yT;
     double local_cfl_max = 0.0;
     const std::size_t isx = periodic ? 0 : 1;
     #pragma omp parallel for reduction(max:local_cfl_max) schedule(static) if(nc >= 10000)
@@ -993,7 +1017,7 @@ std::vector<double> uxt(nfx), ux_star(nfx), uyt(nfy), uy_star(nfy);
     }
 
     // Internal energy transport fluxes (Eq. 62) and final internal energy update (Eq. 63c)
-    std::vector<double> rhoe_int_t(nc), Fe_int_x(nfx), Fe_int_y(nfy);
+    auto& rhoe_int_t = ws.rhoe_int_t; auto& Fe_int_x = ws.Fe_int_x; auto& Fe_int_y = ws.Fe_int_y;
     #pragma omp parallel for schedule(static) if(nc >= 10000)
     for (std::size_t c = 0; c < nc; ++c) rhoe_int_t[c] = rt[c] * et[c];
 
