@@ -22,7 +22,7 @@ High-performance **C++17 / OpenMP** solver with a **Python (`pybind11`)** interf
 ## Validation & Benchmark Gallery
 
 ### 1. Low-Mach IMEX vs Explicit Solver ($M = 10^{-3}$)
-Stationary 2D Gresho vortex at $M = 10^{-3}$: the IMEX solver achieves a **132.5× speedup** (87 material steps vs 142,325 acoustic steps) with identical kinetic energy preservation ($E_k / E_{k0} = 0.814$):
+Stationary 2D Gresho vortex at $M = 10^{-3}$: the IMEX solver achieves a **115.3× speedup** (87 material steps vs 142,325 acoustic steps) with identical kinetic energy preservation ($E_k / E_{k0} = 0.814$):
 
 ![Low-Mach IMEX Gresho Benchmark](results/imex_convergence/benchmark_imex_gresho_M1e-03.png)
 
