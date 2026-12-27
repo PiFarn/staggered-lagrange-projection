@@ -60,7 +60,7 @@ def main():
         smooth_shading=True, scalar_bar_args={"title": "Vorticity |ω|", "color": "black"}
     )
     pl.add_mesh(grid.outline(), color="black", line_width=1.5)
-    pl.show_bounds(color="black", font_size=12, xlabel="X", ylabel="Y", zlabel="Z")
+    pl.show_bounds(color="black", font_size=12, xtitle="X", ytitle="Y", ztitle="Z")
     pl.camera_position = [(1.75, -1.75, 1.35), (0.5, 0.5, 0.5), (0.0, 0.0, 1.0)]
     os.makedirs("results", exist_ok=True)
     out = "results/khi_3d_64x64x64.png"

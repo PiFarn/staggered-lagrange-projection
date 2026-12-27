@@ -795,17 +795,61 @@ void step_euler_imex_3d(
             }
         }
     };
+    // Symmetric SOR (SSOR) preconditioner for 7-point 3D Helmholtz operator (omega = 1.2)
+    auto apply_M_inv = [&](const std::vector<double>& r_in, std::vector<double>& z_out) {
+        constexpr double omega = 1.2;
+        std::fill(z_out.begin(), z_out.end(), 0.0);
+        // Forward sweep (L + D/omega)
+        for (std::size_t k = 0; k < nz; ++k) {
+            for (std::size_t j = 0; j < ny; ++j) {
+                for (std::size_t i = 0; i < nx; ++i) {
+                    const std::size_t c = ic(k, j, i, ny, nx);
+                    double s = r_in[c];
+                    if (i > 0 && cxL[c] > 0.0) s += omega * cxL[c] * z_out[ic(k, j, i - 1, ny, nx)];
+                    if (j > 0 && cyB[c] > 0.0) s += omega * cyB[c] * z_out[ic(k, j - 1, i, ny, nx)];
+                    if (k > 0 && czD[c] > 0.0) s += omega * czD[c] * z_out[ic(k - 1, j, i, ny, nx)];
+                    z_out[c] = s / diag[c];
+                }
+            }
+        }
+        for (std::size_t c = 0; c < nc; ++c) z_out[c] *= diag[c];
+        // Backward sweep (U + D/omega)
+        for (std::size_t kk = nz; kk > 0; --kk) {
+            const std::size_t k = kk - 1;
+            for (std::size_t jj = ny; jj > 0; --jj) {
+                const std::size_t j = jj - 1;
+                for (std::size_t ii = nx; ii > 0; --ii) {
+                    const std::size_t i = ii - 1, c = ic(k, j, i, ny, nx);
+                    double s = z_out[c];
+                    if (i + 1 < nx && cxR[c] > 0.0) s += omega * cxR[c] * z_out[ic(k, j, i + 1, ny, nx)];
+                    if (j + 1 < ny && cyT[c] > 0.0) s += omega * cyT[c] * z_out[ic(k, j + 1, i, ny, nx)];
+                    if (k + 1 < nz && czU[c] > 0.0) s += omega * czU[c] * z_out[ic(k + 1, j, i, ny, nx)];
+                    z_out[c] = s / diag[c];
+                }
+            }
+        }
+    };
+
     apply_A(Pit, Ap); double rz_old = 0.0, rhs_n2 = 0.0;
-    for (std::size_t c = 0; c < nc; ++c) { r_cg[c] = rhs[c] - Ap[c]; z_cg[c] = r_cg[c] / diag[c]; p_cg[c] = z_cg[c]; rz_old += r_cg[c] * z_cg[c]; rhs_n2 += rhs[c] * rhs[c]; }
+    for (std::size_t c = 0; c < nc; ++c) { r_cg[c] = rhs[c] - Ap[c]; rhs_n2 += rhs[c] * rhs[c]; }
+    apply_M_inv(r_cg, z_cg);
+    for (std::size_t c = 0; c < nc; ++c) { p_cg[c] = z_cg[c]; rz_old += r_cg[c] * z_cg[c]; }
     const double tol2 = 1e-26 * std::max(rhs_n2, 1.0);
     for (int it = 0; it < 1000; ++it) {
         if (rz_old <= tol2) break;
         apply_A(p_cg, Ap); double pAp = 0.0;
+        #pragma omp parallel for reduction(+:pAp) schedule(static) if(nc >= 16384)
         for (std::size_t c = 0; c < nc; ++c) pAp += p_cg[c] * Ap[c];
         if (pAp <= 0.0) break;
-        const double alpha = rz_old / pAp; double rz_new = 0.0;
-        for (std::size_t c = 0; c < nc; ++c) { Pit[c] += alpha * p_cg[c]; r_cg[c] -= alpha * Ap[c]; z_cg[c] = r_cg[c] / diag[c]; rz_new += r_cg[c] * z_cg[c]; }
+        const double alpha = rz_old / pAp;
+        #pragma omp parallel for schedule(static) if(nc >= 16384)
+        for (std::size_t c = 0; c < nc; ++c) { Pit[c] += alpha * p_cg[c]; r_cg[c] -= alpha * Ap[c]; }
+        apply_M_inv(r_cg, z_cg);
+        double rz_new = 0.0;
+        #pragma omp parallel for reduction(+:rz_new) schedule(static) if(nc >= 16384)
+        for (std::size_t c = 0; c < nc; ++c) rz_new += r_cg[c] * z_cg[c];
         const double beta = rz_new / rz_old;
+        #pragma omp parallel for schedule(static) if(nc >= 16384)
         for (std::size_t c = 0; c < nc; ++c) p_cg[c] = z_cg[c] + beta * p_cg[c];
         rz_old = rz_new;
     }

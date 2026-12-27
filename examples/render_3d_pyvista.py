@@ -39,11 +39,11 @@ def render_sedov_cartesian(out_path: str):
 
     pl = pv.Plotter(window_size=(1400, 1100))
     pl.set_background("white")
-    pl.add_mesh(clipped.extract_surface(), scalars="Density", cmap="inferno", clim=[0.08, 2.1],
+    pl.add_mesh(clipped.extract_surface(algorithm=None), scalars="Density", cmap="inferno", clim=[0.08, 2.1],
                 smooth_shading=True, scalar_bar_args={"title": "Density (ρ)", "color": "black"})
     pl.add_mesh(shell, color="#fff3b0", opacity=0.45, smooth_shading=True)
     pl.add_mesh(grid.outline(), color="black", line_width=1.5)
-    pl.show_bounds(color="black", font_size=12, xlabel="X", ylabel="Y", zlabel="Z")
+    pl.show_bounds(color="black", font_size=12, xtitle="X", ytitle="Y", ztitle="Z")
     pl.camera_position = [(2.8, -2.8, 2.3), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)]
     pl.screenshot(out_path)
     pl.close()
@@ -95,7 +95,7 @@ def render_taylor_green_3d(out_path: str):
     pl.add_mesh(iso_inner, scalars="Vorticity", cmap="magma", clim=[0.0, vmax],
                 smooth_shading=True, scalar_bar_args={"title": "Vorticity |ω|", "color": "black"})
     pl.add_mesh(grid.outline(), color="black", line_width=1.5)
-    pl.show_bounds(color="black", font_size=12, xlabel="X", ylabel="Y", zlabel="Z")
+    pl.show_bounds(color="black", font_size=12, xtitle="X", ytitle="Y", ztitle="Z")
     pl.camera_position = [(12.5, -10.5, 9.8), (np.pi, np.pi, np.pi), (0.0, 0.0, 1.0)]
     pl.screenshot(out_path)
     pl.close()
@@ -133,7 +133,7 @@ def render_sedov_cr_3d(out_path: str):
                 show_edges=True, edge_color="black", line_width=0.4,
                 scalar_bar_args={"title": "Density (ρ)", "color": "black"})
     pl.add_mesh(ugrid.outline(), color="black", line_width=1.5)
-    pl.show_bounds(color="black", font_size=12, xlabel="X", ylabel="Y", zlabel="Z")
+    pl.show_bounds(color="black", font_size=12, xtitle="X", ytitle="Y", ztitle="Z")
     pl.camera_position = [(2.8, -2.8, 2.3), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0)]
     pl.screenshot(out_path)
     pl.close()
